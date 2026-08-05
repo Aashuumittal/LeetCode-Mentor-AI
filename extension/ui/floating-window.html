@@ -144,27 +144,12 @@
           </div>
         </div>
 
-        <!-- VIEW 3: Code Review Input & Results -->
+        <!-- VIEW 3: Code Review entry point — the actual editor/report live in the full-screen modal below -->
         <div class="display-view" id="view-code-review">
           <h3>AI Code Review</h3>
-          <p class="section-desc">Paste your code below or use the code scraped from the LeetCode editor to perform a detailed review.</p>
-          
-          <div class="code-review-editor-container">
-            <textarea id="code-review-textarea" class="code-textarea" placeholder="Paste your code snippet here..."></textarea>
-          </div>
-          
+          <p class="section-desc">Get a full, senior-engineer-style review of your code in a focused full-screen workspace.</p>
           <div class="code-review-actions-bar">
-            <button class="primary-btn" id="btn-run-code-review">Review Code</button>
-          </div>
-
-          <div class="output-container" style="margin-top: 14px; flex-grow: 1;">
-            <div class="output-header">
-              <span>Code Review Report</span>
-              <button class="text-btn" id="btn-clear-review-output" title="Clear">Clear</button>
-            </div>
-            <div class="output-body markdown-body" id="code-review-output-box">
-              Your detailed complexity analysis, logic issues, and performance optimizations will appear here.
-            </div>
+            <button class="primary-btn" id="btn-open-code-review-modal">Open Code Review</button>
           </div>
         </div>
 
@@ -257,6 +242,62 @@
     </div>
   </div>
 
+  <!--
+    Focus Session mode — this IS the minimized mentor while a session is active/locked,
+    not a second floating window. .mentor-window.focus-mode hides the top-bar and body
+    and shows this card instead (see styles.css). There is only ever one component.
+  -->
+  <div id="focus-mode-card" class="focus-mode-card">
+    <div class="focus-mode-brand">
+      <span class="mentor-logo">🧠</span>
+      <div class="mentor-titles">
+        <span class="mentor-title">AI Mentor</span>
+        <span class="mentor-subtitle">LeetCode Companion</span>
+      </div>
+      <button class="mentor-ctrl-btn" id="focus-mode-hide-btn" title="Hide (session keeps running)">×</button>
+    </div>
+    <div class="focus-mode-label">Focus Session</div>
+    <div class="focus-mode-timer" id="focus-mode-timer">15:00</div>
+    <button class="primary-btn focus-mode-end-btn" id="focus-mode-end-btn">End Session</button>
+  </div>
+
   <!-- Resize Handle -->
   <div class="mentor-resize-handle" id="mentor-resize-se"></div>
+</div>
+
+<!--
+  Everything below is a SIBLING of #leetcode-mentor-container, not a descendant.
+  .mentor-window uses backdrop-filter + overflow:hidden, which creates a new
+  containing block for position:fixed descendants (clipped to the small panel) —
+  so a true full-viewport modal has to live outside it.
+-->
+
+<!-- Full-Screen Code Review Modal -->
+<div id="code-review-modal" class="code-review-modal hidden">
+  <div class="code-review-modal-backdrop" id="code-review-modal-backdrop"></div>
+  <div class="code-review-modal-content">
+    <div class="code-review-modal-header">
+      <span class="code-review-modal-title"><span class="mentor-logo">🧠</span> AI Code Review</span>
+      <button class="mentor-ctrl-btn" id="code-review-modal-close" title="Close (Esc)">×</button>
+    </div>
+    <div class="code-review-modal-body">
+      <div class="code-review-modal-pane code-review-modal-editor-pane">
+        <div class="code-review-modal-pane-header">
+          <span>Your Code</span>
+          <button class="primary-btn" id="btn-run-code-review">Review Code</button>
+        </div>
+        <textarea id="code-review-textarea" class="code-textarea code-textarea-modal" placeholder="Paste your code snippet here..."></textarea>
+      </div>
+      <div class="code-review-modal-resize-handle" id="code-review-modal-resize-handle"></div>
+      <div class="code-review-modal-pane code-review-modal-report-pane">
+        <div class="code-review-modal-pane-header">
+          <span>Review Report</span>
+          <button class="text-btn" id="btn-clear-review-output" title="Clear">Clear</button>
+        </div>
+        <div class="output-body markdown-body code-review-modal-report" id="code-review-output-box">
+          Your detailed complexity analysis, logic issues, and performance optimizations will appear here.
+        </div>
+      </div>
+    </div>
+  </div>
 </div>

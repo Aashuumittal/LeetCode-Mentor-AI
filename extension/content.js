@@ -4,11 +4,25 @@
   let currentSlug = null;
   let activeAiController = null;
   let activeAiGeneration = 0; // Monotonically increasing token; guards against stale async writes from superseded requests (e.g. typewriter, company tags) reaching the DOM out of order.
-  
+
+  // Explicit user intent guards for ORDINARY window chrome, once the mentor is
+  // already unlocked (post focus-session). Orthogonal to FocusSessionController's
+  // state machine below, which governs whether the mentor is allowed to be open at
+  // all — these two only matter after that gate has already opened. Deliberately
+  // in-memory only (not chrome.storage): a real page refresh re-injects this
+  // content script from scratch, which is exactly the "refresh restarts everything"
+  // behavior this extension is supposed to have.
+  let isUserClosed = false;
+  let isUserMinimized = false;
+
+  let codeReviewModalController = null;
+  let focusSessionController = null;
+
   // App states
   let currentApproach = 'BRUTEFORCE'; // Default approach
   let problemProgressList = []; // Progress states of approaches for current problem
   let cachedRevisionQueue = { day3: [], day7: [] };
+  let revisionQueueLoaded = false;
 
   // SPA navigation detector
   let lastUrl = window.location.href;
@@ -38,11 +52,29 @@
   // Initialize
   handleUrlChange();
 
+  // The extension icon opens a default_popup (see manifest.json), which means
+  // chrome.action.onClicked never fires — the popup's "Reopen Mentor Panel"
+  // button messages this content script directly instead.
+  chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+    if (request.action === 'reopenMentorPanel') {
+      if (rootElement) {
+        showMentorPanel();
+        sendResponse({ success: true });
+      } else {
+        sendResponse({ success: false, message: 'Mentor panel is not available on this page.' });
+      }
+    }
+  });
+
   async function injectFloatingWindow() {
     if (document.getElementById('leetcode-mentor-root')) return;
 
     rootElement = document.createElement('div');
     rootElement.id = 'leetcode-mentor-root';
+    // Hidden until determineInitialFocusState() below decides what to show (auth
+    // form or the locked focus card) — avoids a flash of unstyled/default content
+    // while the HTML/CSS are still being fetched.
+    rootElement.style.display = 'none';
     document.body.appendChild(rootElement);
 
     shadow = rootElement.attachShadow({ mode: 'open' });
@@ -67,54 +99,109 @@
       setupWindowControls();
       setupAuthHandlers();
       setupAppHandlers();
-      
-      // Update Auth / App views
-      await checkAuthenticationState();
+
+      codeReviewModalController = CodeReviewModal.init(shadow, {
+        onOpen: () => {
+          const textarea = shadow.getElementById('code-review-textarea');
+          if (textarea && !textarea.value.trim()) {
+            const code = getMonacoCode();
+            if (code) textarea.value = code;
+          }
+        }
+      });
+
+      // Single source of truth for the whole auth -> focus-session -> unlocked
+      // lifecycle (see ISSUE 7 in the request: NOT_AUTHENTICATED through
+      // MENTOR_OPEN). Every gating decision below defers to this controller
+      // instead of scattered booleans.
+      focusSessionController = FocusSessionController.init(shadow, {
+        onMentorOpen: () => {
+          isUserClosed = false;
+          isUserMinimized = false;
+          if (rootElement) rootElement.style.display = 'block';
+          switchDisplayView('view-console');
+        },
+        onHideRequested: () => {
+          if (rootElement) rootElement.style.display = 'none';
+        }
+      });
+
+      await determineInitialFocusState();
       await updateProblemContext();
     } catch (e) {
       console.error('Failed to load LeetCode Mentor floating window:', e);
+      // Don't leave a half-initialized, permanently-invisible root behind — remove
+      // it so the next SPA/poll tick can retry injectFloatingWindow() cleanly
+      // instead of getting stuck with rootElement stuck at display:none forever.
+      if (rootElement && rootElement.parentNode) {
+        rootElement.parentNode.removeChild(rootElement);
+      }
+      rootElement = null;
+      shadow = null;
     }
   }
 
-  async function checkAuthenticationState() {
+  // Determines the FIRST state for a freshly-injected window: authenticated users
+  // go straight into a brand-new focus session (locked); logged-out users see the
+  // login/signup form. Called once per page load — NOT re-run on every SPA
+  // navigation, so switching problems within the same page load never re-locks
+  // an already-unlocked mentor (see updateProblemContext, which handles that case).
+  async function determineInitialFocusState() {
     const tokens = await StorageUtil.getTokens();
     const user = await StorageUtil.getUser();
-    
-    const authPanel = shadow.getElementById('mentor-auth-panel');
-    const panel = shadow.getElementById('panel');
-    const dock = shadow.getElementById('dock');
 
     if (tokens.accessToken && user) {
-      authPanel.style.display = 'none';
-      panel.style.pointerEvents = 'auto';
-      panel.style.opacity = '1';
-      
-      // Load user streak
-      shadow.getElementById('stat-streak').innerText = (user.currentStreak || 0) + ' 🔥';
-
-      // Load stats from server to sync
-      try {
-        const resJson = await UserApi.getMe();
-        if (resJson.success && resJson.data) {
-          const data = resJson.data;
-          shadow.getElementById('stat-streak').innerText = (data.currentStreak || 0) + ' 🔥';
-          user.currentStreak = data.currentStreak;
-          user.totalSolved = data.totalSolved;
-          user.totalHintsUsed = data.totalHintsUsed;
-          await StorageUtil.setUser(user);
-        }
-      } catch (err) {
-        console.error('Failed to sync user profile stats:', err);
-      }
-
-      // Fetch pending revisions and notifications
-      await loadRevisionQueue();
+      await loadUserStatsAndRevisions();
+      focusSessionController.startFocusSession();
     } else {
-      authPanel.style.display = 'flex';
-      panel.style.pointerEvents = 'none';
-      panel.style.opacity = '0.5';
-      dock.classList.add('hidden');
+      focusSessionController.handleNotAuthenticated();
     }
+
+    // Both branches above render something the user needs to see right away (the
+    // locked focus card or the login form) — reveal the window now that it's
+    // configured, rather than leaving it at the initial display:none forever.
+    if (rootElement) rootElement.style.display = 'block';
+  }
+
+  // Restores the panel to visible. Used by the popup's "Reopen Mentor Panel"
+  // button and after logout. Purely about raw on-page visibility — it never
+  // touches FocusSessionController's state, so if a focus session is still locked,
+  // this correctly reveals the (still-locked) focus card, not the full mentor.
+  function showMentorPanel() {
+    isUserClosed = false;
+    isUserMinimized = false;
+    if (rootElement) rootElement.style.display = 'block';
+    if (shadow) {
+      const container = shadow.querySelector('.mentor-window');
+      const btnMin = shadow.getElementById('mentor-btn-minimize');
+      if (container) container.classList.remove('minimized');
+      if (btnMin) btnMin.innerText = '−';
+    }
+  }
+
+  // Pure data refresh (streak, profile stats, revision queue) — safe to call any
+  // time the user is known to be authenticated, independent of auth/focus state.
+  async function loadUserStatsAndRevisions() {
+    const user = await StorageUtil.getUser();
+    if (!user) return;
+
+    shadow.getElementById('stat-streak').innerText = (user.currentStreak || 0) + ' 🔥';
+
+    try {
+      const resJson = await UserApi.getMe();
+      if (resJson.success && resJson.data) {
+        const data = resJson.data;
+        shadow.getElementById('stat-streak').innerText = (data.currentStreak || 0) + ' 🔥';
+        user.currentStreak = data.currentStreak;
+        user.totalSolved = data.totalSolved;
+        user.totalHintsUsed = data.totalHintsUsed;
+        await StorageUtil.setUser(user);
+      }
+    } catch (err) {
+      console.error('Failed to sync user profile stats:', err);
+    }
+
+    await loadRevisionQueue();
   }
 
   function setupWindowControls() {
@@ -179,11 +266,13 @@
     // Minimize / Toggle
     btnMin.addEventListener('click', () => {
       container.classList.toggle('minimized');
-      btnMin.innerText = container.classList.contains('minimized') ? '➕' : '−';
+      isUserMinimized = container.classList.contains('minimized');
+      btnMin.innerText = isUserMinimized ? '➕' : '−';
     });
 
     // Close
     btnClose.addEventListener('click', () => {
+      isUserClosed = true;
       rootElement.style.display = 'none';
     });
   }
@@ -217,11 +306,16 @@
       const errorMsg = shadow.getElementById('login-error');
       errorMsg.innerText = '';
 
+      focusSessionController.beginAuthentication();
       const res = await AuthApi.login(email, password);
       if (res.success) {
-        await checkAuthenticationState();
+        // ISSUE 6: immediately after a successful login, minimize into a fresh
+        // 15-minute focus session — the timer must never start before this point.
+        await loadUserStatsAndRevisions();
+        focusSessionController.startFocusSession();
         await updateProblemContext();
       } else {
+        focusSessionController.handleAuthFailure();
         errorMsg.innerText = res.message || 'Login failed.';
       }
     });
@@ -236,11 +330,14 @@
       const errorMsg = shadow.getElementById('reg-error');
       errorMsg.innerText = '';
 
+      focusSessionController.beginAuthentication();
       const res = await AuthApi.register(name, email, password, preferredLanguage);
       if (res.success) {
-        await checkAuthenticationState();
+        await loadUserStatsAndRevisions();
+        focusSessionController.startFocusSession();
         await updateProblemContext();
       } else {
+        focusSessionController.handleAuthFailure();
         errorMsg.innerText = res.message || 'Registration failed.';
       }
     });
@@ -294,12 +391,13 @@
       tabCodeReview.classList.add('active');
 
       switchDisplayView('view-code-review');
+    });
 
-      // Autofill editor code
-      const code = getMonacoCode();
-      if (code) {
-        shadow.getElementById('code-review-textarea').value = code;
-      }
+    // Opens the full-screen code review modal (editor autofill happens on open — see
+    // CodeReviewModal.init's onOpen callback — so it only fills an empty textarea and
+    // never clobbers code the user already customized).
+    shadow.getElementById('btn-open-code-review-modal').addEventListener('click', () => {
+      if (codeReviewModalController) codeReviewModalController.open();
     });
 
     // Solve Items clicks
@@ -339,17 +437,19 @@
     // Logout
     shadow.getElementById('btn-profile-logout').addEventListener('click', async () => {
       await AuthApi.logout();
-      await checkAuthenticationState();
+      focusSessionController.handleNotAuthenticated();
+      showMentorPanel();
     });
 
-    // Reset Progress
+    // Reset Progress (user stays authenticated/unlocked throughout — this only
+    // refreshes stats, it never touches the focus-session state machine)
     shadow.getElementById('btn-profile-reset').addEventListener('click', async () => {
       if (confirm('Are you absolutely sure you want to reset all progress? This will erase your streaks, revision queues, and problem logs forever.')) {
         try {
           const resJson = await UserApi.resetProgress();
           if (resJson.success) {
             alert('All progress cleared successfully.');
-            await checkAuthenticationState();
+            await loadUserStatsAndRevisions();
             await updateProblemContext();
           } else {
             alert('Reset failed: ' + resJson.message);
@@ -452,9 +552,11 @@
     }
   }
 
+  // Refreshes problem-specific display only (title, difficulty, progress). Deliberately
+  // has no opinion on auth or focus-session state — see determineInitialFocusState for
+  // that. Called on every SPA navigation to a new problem, so switching problems within
+  // an already-unlocked session never re-locks the mentor or re-shows the login form.
   async function updateProblemContext() {
-    rootElement.style.display = 'block';
-    
     const problem = ScraperUtil.scrapeAll();
     shadow.getElementById('current-problem-title').innerText = problem.problemTitle || 'LeetCode Problem';
     
@@ -553,79 +655,16 @@
     }
   }
 
-  function sleep(ms) {
-    return new Promise(resolve => setTimeout(resolve, ms));
+  function isNearBottom(el, threshold = 80) {
+    return el.scrollHeight - el.scrollTop - el.clientHeight < threshold;
   }
 
-  async function typewriteText(element, text, signal, generation) {
-    if (signal && signal.aborted) return;
-    if (generation !== undefined && generation !== activeAiGeneration) return;
-
-    element.innerHTML = '';
-    element.style.opacity = '1';
-    let current = '';
-    for (const ch of text) {
-      if (signal && signal.aborted) return;
-      if (generation !== undefined && generation !== activeAiGeneration) return;
-      current += ch;
-      element.textContent = current;
-      await sleep(8);
-    }
-    if (signal && signal.aborted) return;
-    if (generation !== undefined && generation !== activeAiGeneration) return;
-
-    // Smooth the plain-text -> rendered-markdown handoff instead of an instant snap.
-    element.style.transition = 'opacity 120ms ease-out';
-    element.style.opacity = '0';
-    await sleep(120);
-    if (signal && signal.aborted) return;
-    if (generation !== undefined && generation !== activeAiGeneration) return;
-    element.innerHTML = formatMarkdown(text);
-    element.style.opacity = '1';
-  }
-
-  function highlightCode(code, lang) {
-    if (!code) return '';
-    
-    let escaped = code
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;');
-
-    const tokenTypes = [];
-    
-    // Multi-line comments
-    escaped = escaped.replace(/(\/\*[\s\S]*?\*\/)/g, (match) => {
-      tokenTypes.push({ type: 'comment', value: match });
-      return `__TOKEN_${tokenTypes.length - 1}__`;
-    });
-    // Single line comments
-    escaped = escaped.replace(/(\/\/.*|#.*)/g, (match) => {
-      tokenTypes.push({ type: 'comment', value: match });
-      return `__TOKEN_${tokenTypes.length - 1}__`;
-    });
-    
-    // Strings
-    escaped = escaped.replace(/(".*?"|'.*?'|`.*?`)/g, (match) => {
-      tokenTypes.push({ type: 'string', value: match });
-      return `__TOKEN_${tokenTypes.length - 1}__`;
-    });
-
-    // Keywords
-    const keywords = /\b(class|public|private|protected|static|final|void|int|double|float|long|boolean|char|byte|short|return|if|else|for|while|do|switch|case|break|continue|new|interface|extends|implements|import|package|try|catch|finally|throw|throws|const|var|let|function|def|self|elif|in|is|not|and|or|lambda|None|True|False|unsigned|struct|template|typename)\b/g;
-    escaped = escaped.replace(keywords, '<span class="code-keyword">$1</span>');
-
-    // Numbers
-    escaped = escaped.replace(/\b(\d+)\b/g, '<span class="code-number">$1</span>');
-
-    // Restore comments and strings
-    for (let i = 0; i < tokenTypes.length; i++) {
-      const token = tokenTypes[i];
-      const cssClass = token.type === 'comment' ? 'code-comment' : 'code-string';
-      escaped = escaped.replace(`__TOKEN_${i}__`, `<span class="${cssClass}">${token.value}</span>`);
-    }
-
-    return escaped;
+  function loadingMessageFor(contentType) {
+    if (contentType === 'EXPLAIN') return 'Breaking down the problem with you…';
+    if (contentType === 'SOLUTION') return 'Preparing the full solution walkthrough…';
+    if (contentType === 'REVISION') return 'Compressing this into a flash-card…';
+    if (contentType.startsWith('HINT_')) return 'Thinking through a nudge in the right direction…';
+    return 'Generating answer…';
   }
 
   let hintCounts = { 'HINT_1': 1, 'HINT_2': 2, 'HINT_3': 3, 'HINT_4': 4 };
@@ -641,7 +680,7 @@
 
     const problem = ScraperUtil.scrapeAll();
     const approach = currentApproach;
-    
+
     const user = await StorageUtil.getUser();
     const language = user ? user.preferredLanguage : 'JAVA';
 
@@ -649,7 +688,7 @@
 
     const outputBox = shadow.getElementById('ai-output-box');
     outputBox.style.opacity = '1';
-    outputBox.innerHTML = '<span class="pulse-text">Generating answer...</span>';
+    outputBox.innerHTML = `<span class="pulse-text">${loadingMessageFor(contentType)}</span>`;
 
     // Highlight active dock button
     shadow.querySelectorAll('.dock-btn').forEach(btn => btn.classList.remove('active'));
@@ -729,76 +768,100 @@
       language: language
     };
 
-    try {
-      const res = await AiApi.generate(req, currentController.signal);
+    let buffer = '';
+    let renderScheduled = false;
+    let userScrolledUp = false;
 
-      if (isStale()) {
-        return; // Superseded by a newer click; previous request must never update the DOM again.
+    const scrollListener = () => {
+      userScrolledUp = !isNearBottom(outputBox);
+    };
+    outputBox.addEventListener('scroll', scrollListener);
+
+    // Re-parses the WHOLE growing buffer as markdown on every chunk (throttled to once
+    // per animation frame) so headings/code/lists/tables are styled continuously instead
+    // of flashing from plain text to formatted at the very end.
+    const scheduleRender = () => {
+      if (renderScheduled) return;
+      renderScheduled = true;
+      requestAnimationFrame(() => {
+        renderScheduled = false;
+        if (isStale()) return;
+        outputBox.innerHTML = MarkdownRenderer.format(buffer) + '<span class="stream-cursor">▍</span>';
+        if (!userScrolledUp) outputBox.scrollTop = outputBox.scrollHeight;
+      });
+    };
+
+    const finalizeProgress = async () => {
+      if (contentType.startsWith('HINT_') || contentType === 'SOLUTION' || contentType === 'EXPLAIN') {
+        const isHint = contentType.startsWith('HINT_');
+        const num = isHint ? hintCounts[contentType] : 0;
+
+        const prevProgress = problemProgressList.find(p => p.approach === approach) || {};
+        const prevHintsUnlocked = prevProgress.hintsUnlocked || 0;
+        const prevSolutionViewed = prevProgress.solutionViewed || false;
+        const prevQuestionExplained = prevProgress.questionExplained || false;
+
+        const updatedHintsUnlocked = Math.max(prevHintsUnlocked, num);
+        const updatedSolutionViewed = prevSolutionViewed || (contentType === 'SOLUTION');
+        const updatedQuestionExplained = prevQuestionExplained || (contentType === 'EXPLAIN');
+
+        const progressRes = await ProgressApi.updateProgress(
+          problem.problemSlug,
+          approach,
+          updatedHintsUnlocked,
+          updatedSolutionViewed,
+          updatedQuestionExplained
+        );
+
+        if (isStale()) return;
+
+        if (progressRes.success && progressRes.data) {
+          const idx = problemProgressList.findIndex(p => p.approach === approach);
+          if (idx !== -1) {
+            problemProgressList[idx] = progressRes.data;
+          } else {
+            problemProgressList.push(progressRes.data);
+          }
+          refreshBottomDock();
+        }
       }
-      if (activeAiController === currentController) {
-        activeAiController = null;
-      }
+    };
 
-      if (res.success && res.data) {
-        const { status, content } = res.data;
-        if (status === 'DONE' && content) {
-          // Wait for the complete response, then run the typewriter on plain text, then render markdown once.
-          await typewriteText(outputBox, content, currentController.signal, myGeneration);
-
+    await new Promise((resolve) => {
+      AiApi.generateStream(req, {
+        signal: currentController.signal,
+        onChunk: (text) => {
+          if (isStale()) return;
+          buffer += text;
+          scheduleRender();
+        },
+        onDone: async () => {
+          outputBox.removeEventListener('scroll', scrollListener);
+          if (activeAiController === currentController) {
+            activeAiController = null;
+          }
           if (isStale()) {
+            resolve();
             return;
           }
+          outputBox.innerHTML = MarkdownRenderer.format(buffer);
+          if (!userScrolledUp) outputBox.scrollTop = outputBox.scrollHeight;
 
-          // Log progress update back to server
-          if (contentType.startsWith('HINT_') || contentType === 'SOLUTION' || contentType === 'EXPLAIN') {
-            const isHint = contentType.startsWith('HINT_');
-            const num = isHint ? hintCounts[contentType] : 0;
-            
-            const prevProgress = problemProgressList.find(p => p.approach === approach) || {};
-            const prevHintsUnlocked = prevProgress.hintsUnlocked || 0;
-            const prevSolutionViewed = prevProgress.solutionViewed || false;
-            const prevQuestionExplained = prevProgress.questionExplained || false;
-
-            const updatedHintsUnlocked = Math.max(prevHintsUnlocked, num);
-            const updatedSolutionViewed = prevSolutionViewed || (contentType === 'SOLUTION');
-            const updatedQuestionExplained = prevQuestionExplained || (contentType === 'EXPLAIN');
-
-            const progressRes = await ProgressApi.updateProgress(
-              problem.problemSlug,
-              approach,
-              updatedHintsUnlocked,
-              updatedSolutionViewed,
-              updatedQuestionExplained
-            );
-
-            if (isStale()) return;
-
-            if (progressRes.success && progressRes.data) {
-              const idx = problemProgressList.findIndex(p => p.approach === approach);
-              if (idx !== -1) {
-                problemProgressList[idx] = progressRes.data;
-              } else {
-                problemProgressList.push(progressRes.data);
-              }
-              refreshBottomDock();
-            }
+          await finalizeProgress();
+          resolve();
+        },
+        onError: (message) => {
+          outputBox.removeEventListener('scroll', scrollListener);
+          if (activeAiController === currentController) {
+            activeAiController = null;
           }
-        } else {
-          if (isStale()) return;
-          outputBox.innerHTML = `<span class="auth-error-msg">Unable to generate answer right now. Please try again.</span>`;
+          if (!isStale()) {
+            outputBox.innerHTML = `<span class="auth-error-msg">${message || 'Unable to generate answer right now. Please try again.'}</span>`;
+          }
+          resolve();
         }
-      } else {
-        if (isStale()) return;
-        outputBox.innerHTML = `<span class="auth-error-msg">Unable to generate answer right now. Please try again.</span>`;
-      }
-    } catch (e) {
-      if (activeAiController === currentController) {
-        activeAiController = null;
-      }
-      if (e.name !== 'AbortError' && !isStale()) {
-        outputBox.innerHTML = `<span class="auth-error-msg">Unable to generate answer right now. Please try again.</span>`;
-      }
-    }
+      });
+    });
   }
 
   function getMonacoCode() {
@@ -861,17 +924,35 @@
       }
 
       if (res.success && res.data) {
-        let formattedReview = `### Code Review Report\n\n`;
-        
-        formattedReview += `#### Complexity Analysis\n`;
-        formattedReview += `- **Time Complexity:** Current: \`${res.data.timeComplexity.current}\` | Optimized: \`${res.data.timeComplexity.optimized}\`\n`;
-        formattedReview += `  *Explanation:* ${res.data.timeComplexity.explanation}\n`;
-        formattedReview += `- **Space Complexity:** Current: \`${res.data.spaceComplexity.current}\` | Optimized: \`${res.data.spaceComplexity.optimized}\`\n`;
-        formattedReview += `  *Explanation:* ${res.data.spaceComplexity.explanation}\n\n`;
+        const d = res.data;
+        const asList = (items, emptyMsg) => (items && items.length > 0)
+          ? items.map(i => `- ${i}`).join('\n')
+          : `- ${emptyMsg}`;
 
-        if (res.data.syntaxIssues && res.data.syntaxIssues.length > 0) {
+        let formattedReview = `### Code Review Report\n\n`;
+
+        if (typeof d.score === 'number') {
+          formattedReview += `#### Score\n${d.score} / 10\n\n`;
+        }
+        if (d.finalVerdict) {
+          formattedReview += `#### Final Verdict\n${d.finalVerdict}\n\n`;
+        }
+        if (d.correctness) {
+          formattedReview += `#### Correctness\n${d.correctness}\n\n`;
+        }
+        if (d.interviewFeedback) {
+          formattedReview += `#### Interview Feedback\n${d.interviewFeedback}\n\n`;
+        }
+
+        formattedReview += `#### Complexity Analysis\n`;
+        formattedReview += `- **Time Complexity:** Current: \`${d.timeComplexity.current}\` | Optimized: \`${d.timeComplexity.optimized}\`\n`;
+        formattedReview += `  *Explanation:* ${d.timeComplexity.explanation}\n`;
+        formattedReview += `- **Space Complexity:** Current: \`${d.spaceComplexity.current}\` | Optimized: \`${d.spaceComplexity.optimized}\`\n`;
+        formattedReview += `  *Explanation:* ${d.spaceComplexity.explanation}\n\n`;
+
+        if (d.syntaxIssues && d.syntaxIssues.length > 0) {
           formattedReview += `#### Syntax Issues\n`;
-          res.data.syntaxIssues.forEach(issue => {
+          d.syntaxIssues.forEach(issue => {
             formattedReview += `- **Line ${issue.line}:** ${issue.issue}\n  *Fix:* \`${issue.fix}\`\n`;
           });
           formattedReview += `\n`;
@@ -879,9 +960,9 @@
           formattedReview += `#### Syntax Issues\n- No syntax issues detected.\n\n`;
         }
 
-        if (res.data.logicIssues && res.data.logicIssues.length > 0) {
+        if (d.logicIssues && d.logicIssues.length > 0) {
           formattedReview += `#### Logic Issues\n`;
-          res.data.logicIssues.forEach(issue => {
+          d.logicIssues.forEach(issue => {
             formattedReview += `- ${issue.description}\n  *Suggestion:* ${issue.suggestion}\n`;
           });
           formattedReview += `\n`;
@@ -889,9 +970,16 @@
           formattedReview += `#### Logic Issues\n- No logic issues detected.\n\n`;
         }
 
-        if (res.data.optimizations && res.data.optimizations.length > 0) {
+        formattedReview += `#### Edge Cases Missed\n${asList(d.edgeCasesMissed, 'No missed edge cases detected.')}\n\n`;
+        formattedReview += `#### Potential Bugs\n${asList(d.potentialBugs, 'No potential bugs detected.')}\n\n`;
+
+        if (d.readability) formattedReview += `#### Readability\n${d.readability}\n\n`;
+        if (d.variableNaming) formattedReview += `#### Variable Naming\n${d.variableNaming}\n\n`;
+        if (d.modularity) formattedReview += `#### Modularity\n${d.modularity}\n\n`;
+
+        if (d.optimizations && d.optimizations.length > 0) {
           formattedReview += `#### Performance Optimizations\n`;
-          res.data.optimizations.forEach(opt => {
+          d.optimizations.forEach(opt => {
             formattedReview += `- ${opt.description}\n  \`\`\`${lang.toLowerCase()}\n${opt.improvedCode}\n  \`\`\`\n`;
           });
           formattedReview += `\n`;
@@ -899,16 +987,23 @@
           formattedReview += `#### Performance Optimizations\n- No optimizations suggested.\n\n`;
         }
 
-        if (res.data.betterApproach && res.data.betterApproach.description) {
+        formattedReview += `#### Suggested Improvements\n${asList(d.suggestedImprovements, 'No further improvements suggested.')}\n\n`;
+        formattedReview += `#### Best Practices\n${asList(d.bestPractices, 'No additional best-practice notes.')}\n\n`;
+
+        if (d.alternativeSolution) {
+          formattedReview += `#### Alternative Better Solution\n${d.alternativeSolution}\n\n`;
+        }
+
+        if (d.betterApproach && d.betterApproach.description) {
           formattedReview += `#### Architectural Recommendation\n`;
-          formattedReview += `**Description:** ${res.data.betterApproach.description}\n`;
-          formattedReview += `**Illustration/Example:** ${res.data.betterApproach.example}\n`;
+          formattedReview += `**Description:** ${d.betterApproach.description}\n`;
+          formattedReview += `**Illustration/Example:** ${d.betterApproach.example}\n`;
         }
 
         if (currentController.signal.aborted) {
           return;
         }
-        outputBox.innerHTML = formatMarkdown(formattedReview);
+        outputBox.innerHTML = MarkdownRenderer.format(formattedReview);
       } else {
         outputBox.innerHTML = `<span class="auth-error-msg">Review failed: ${res.message || 'Verification Error'}</span>`;
       }
@@ -969,13 +1064,13 @@
           setTimeout(async () => {
             congratsOverlay.classList.add('hidden');
             // Update local profile view
-            await checkAuthenticationState();
+            await loadUserStatsAndRevisions();
             await updateProblemContext();
           }, 500); // Wait for fade transition
         }, 4000);
       } else {
         // Fallback if overlay elements are missing
-        await checkAuthenticationState();
+        await loadUserStatsAndRevisions();
         await updateProblemContext();
       }
     } else {
@@ -990,6 +1085,7 @@
     } else {
       cachedRevisionQueue = { day3: [], day7: [] };
     }
+    revisionQueueLoaded = true;
     await updatePendingNotifications();
   }
 
@@ -1009,6 +1105,13 @@
     const listEl = shadow.getElementById('revision-items-list');
     const items = revisionType === 'DAY_3' ? cachedRevisionQueue.day3 : cachedRevisionQueue.day7;
 
+    if (!revisionQueueLoaded) {
+      listEl.innerHTML = Array(3).fill(
+        '<div class="revision-card-skeleton"><div class="skeleton-line"></div><div class="skeleton-line"></div></div>'
+      ).join('');
+      return;
+    }
+
     if (!items || items.length === 0) {
       listEl.innerHTML = '<p class="empty-msg">No revisions due in this queue.</p>';
       return;
@@ -1019,10 +1122,23 @@
       const card = document.createElement('div');
       card.className = 'revision-card';
 
+      // Clickable title: opens the problem on LeetCode in a new tab, leaving this
+      // panel (and its scroll position) completely untouched. tabindex/role/keydown
+      // make it keyboard-operable too, since a plain <span> isn't focusable by default.
       const title = document.createElement('span');
-      title.className = 'revision-card-slug';
+      title.className = 'revision-card-slug revision-card-slug-link';
       title.innerText = item.problemSlug.replace(/-/g, ' ').toUpperCase();
-      title.title = item.problemSlug;
+      title.title = 'Open ' + item.problemSlug + ' on LeetCode';
+      title.setAttribute('role', 'link');
+      title.setAttribute('tabindex', '0');
+      const openProblem = () => window.open(`https://leetcode.com/problems/${item.problemSlug}/`, '_blank');
+      title.addEventListener('click', openProblem);
+      title.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          openProblem();
+        }
+      });
 
       const row = document.createElement('div');
       row.className = 'revision-card-row';
@@ -1030,6 +1146,13 @@
       const diffBadge = document.createElement('span');
       diffBadge.className = 'badge ' + item.difficulty.toLowerCase();
       diffBadge.innerText = item.difficulty;
+
+      const actions = document.createElement('div');
+      actions.className = 'revision-card-actions';
+
+      const viewCardBtn = document.createElement('button');
+      viewCardBtn.className = 'revision-card-btn revision-card-btn-secondary';
+      viewCardBtn.innerText = 'View Card';
 
       const completeBtn = document.createElement('button');
       completeBtn.className = 'revision-card-btn';
@@ -1048,195 +1171,43 @@
         }
       });
 
+      const detail = document.createElement('div');
+      detail.className = 'revision-card-detail hidden';
+      let loaded = false;
+
+      viewCardBtn.addEventListener('click', async () => {
+        const isHidden = detail.classList.toggle('hidden');
+        viewCardBtn.innerText = isHidden ? 'View Card' : 'Hide Card';
+        if (isHidden || loaded) return;
+
+        detail.innerHTML = '<span class="pulse-text">Compressing this into a flash-card…</span>';
+        const readableTitle = item.problemSlug.split('-').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+        const res = await AiApi.generate({
+          problemSlug: item.problemSlug,
+          problemTitle: readableTitle,
+          problemDescription: 'Description not scraped from this context — rely on general knowledge of this well-known LeetCode problem.',
+          approach: 'BRUTEFORCE',
+          contentType: 'REVISION',
+          language: 'JAVA'
+        });
+
+        if (res.success && res.data && res.data.content) {
+          detail.innerHTML = MarkdownRenderer.format(res.data.content);
+          loaded = true;
+        } else {
+          detail.innerHTML = '<span class="auth-error-msg">Could not load the revision card. Try again.</span>';
+        }
+      });
+
+      actions.appendChild(viewCardBtn);
+      actions.appendChild(completeBtn);
       row.appendChild(diffBadge);
-      row.appendChild(completeBtn);
+      row.appendChild(actions);
       card.appendChild(title);
       card.appendChild(row);
+      card.appendChild(detail);
       listEl.appendChild(card);
     });
   }
-
-  function formatMarkdown(text) {
-    if (!text) return '';
-    let escaped = text
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;');
-
-    // 1. Extract and preprocess code blocks to prevent splitting
-    const codeBlocks = [];
-    escaped = escaped.replace(/```(\w*)\n([\s\S]*?)```/g, (match, lang, code) => {
-      const idx = codeBlocks.length;
-      const language = lang || 'Code';
-      const highlightedCode = highlightCode(code.trim(), language.toLowerCase());
-      codeBlocks.push(`
-        <div class="code-block-container">
-          <div class="code-block-header">
-            <span class="code-block-lang">${language.toUpperCase()}</span>
-            <button class="code-block-copy-btn">Copy</button>
-          </div>
-          <pre><code class="language-${language}">${highlightedCode}</code></pre>
-        </div>
-      `);
-      return `__CODE_BLOCK_PLACEHOLDER_${idx}__`;
-    });
-
-    // Helper to format block content (inline code, bold, lists, steps, tables, etc.)
-    function formatBlockContent(blockText) {
-      let content = blockText;
-      
-      // Inline code
-      content = content.replace(/`([^`\n]+)`/g, '<code>$1</code>');
-      
-      // Bold
-      content = content.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-      
-      // Complexity Cards
-      content = content.replace(/(?:^|\n)(?:[-*\s]*)(?:\*\*|###)?Time Complexity(?:\*\*|:)?\s*`?([^`\n]+)`?[\s\S]{0,150}?(?:[-*\s]*)(?:\*\*|###)?Space Complexity(?:\*\*|:)?\s*`?([^`\n]+)`?/gi, (match, timeVal, spaceVal) => {
-        return `
-          <div class="complexity-container">
-            <div class="complexity-card">
-              <span class="complexity-title">Time Complexity</span>
-              <span class="complexity-value">${timeVal.trim()}</span>
-            </div>
-            <div class="complexity-card">
-              <span class="complexity-title">Space Complexity</span>
-              <span class="complexity-value">${spaceVal.trim()}</span>
-            </div>
-          </div>
-        `;
-      });
-      
-      // Custom Step containers
-      content = content.replace(/^Step (\d+)[:\-][ \t]*(.*$)/gim, (match, stepNum, stepDesc) => {
-        return `<div class="step-container">
-          <span class="step-badge">Step ${stepNum}</span>
-          <span class="step-desc">${stepDesc}</span>
-        </div>`;
-      });
-      
-      // Unordered lists
-      content = content.replace(/^\s*[-*]\s+(.*$)/gim, '<li class="ul-li">$1</li>');
-      content = content.replace(/(<li class="ul-li">.*<\/li>)/gim, '<ul>$1</ul>');
-      content = content.replace(/<\/ul>\s*<ul>/g, '');
-
-      // Ordered lists
-      content = content.replace(/^\s*(\d+)\.\s+(.*$)/gim, '<li class="ol-li">$2</li>');
-      content = content.replace(/(<li class="ol-li">.*<\/li>)/gim, '<ol>$1</ol>');
-      content = content.replace(/<\/ol>\s*<ol>/g, '');
-
-      // Tables
-      let lines = content.split('\n');
-      let inTable = false;
-      let tableHtml = '';
-      let formattedLines = [];
-      for (let i = 0; i < lines.length; i++) {
-        let line = lines[i].trim();
-        if (line.startsWith('|')) {
-          if (!inTable) {
-            inTable = true;
-            tableHtml = '<div class="table-container"><table>';
-          }
-          if (line.match(/^\|[\s-|-]*\|$/)) {
-            continue;
-          }
-          let cols = line.split('|').map(c => c.trim()).filter((c, idx, arr) => idx > 0 && idx < arr.length - 1);
-          tableHtml += '<tr>';
-          for (let col of cols) {
-            if (tableHtml.match(/<tr>/g).length === 1) {
-              tableHtml += `<th>${col}</th>`;
-            } else {
-              tableHtml += `<td>${col}</td>`;
-            }
-          }
-          tableHtml += '</tr>';
-        } else {
-          if (inTable) {
-            inTable = false;
-            tableHtml += '</table></div>';
-            formattedLines.push(tableHtml);
-            tableHtml = '';
-          }
-          formattedLines.push(lines[i]);
-        }
-      }
-      if (inTable) {
-        tableHtml += '</table></div>';
-        formattedLines.push(tableHtml);
-      }
-      content = formattedLines.join('\n');
-
-      // Paragraphs
-      let paragraphs = content.split(/\n\n+/);
-      content = paragraphs.map(p => {
-        p = p.trim();
-        if (!p) return '';
-        if (p.startsWith('<pre') || p.startsWith('<h') || p.startsWith('<ul') || p.startsWith('<ol') || p.startsWith('<div') || p.startsWith('__CODE_BLOCK_PLACEHOLDER_')) {
-          return p;
-        }
-        return `<p>${p}</p>`;
-      }).join('\n');
-
-      // Line breaks
-      content = content.replace(/\n/g, '<br>');
-      content = content.replace(/<br><div/g, '<div').replace(/<\/div><br>/g, '</div>');
-      content = content.replace(/<br><pre/g, '<pre').replace(/<\/pre><br>/g, '</pre>');
-      content = content.replace(/<br><ul/g, '<ul').replace(/<\/ul><br>/g, '</ul>');
-      content = content.replace(/<br><ol/g, '<ol').replace(/<\/ol><br>/g, '</ol>');
-
-      return content;
-    }
-
-    // Now split by markdown headings to form Cards
-    const parts = escaped.split(/^(?=#{1,4}\s+)/gm);
-    let outputHtml = '';
-
-    for (let part of parts) {
-      part = part.trim();
-      if (!part) continue;
-
-      const headingMatch = part.match(/^(#{1,4})\s+(.*$)/m);
-      if (headingMatch) {
-        const level = headingMatch[1].length;
-        const rawTitle = headingMatch[2].trim();
-        const contentStartIndex = headingMatch[0].length;
-        const rawContent = part.substring(contentStartIndex).trim();
-
-        const formattedContent = formatBlockContent(rawContent);
-
-        if (level <= 2) {
-          outputHtml += `
-            <div class="ai-card main-card">
-              <div class="ai-card-header main-header">${rawTitle}</div>
-              <div class="ai-card-content">${formattedContent}</div>
-            </div>
-          `;
-        } else {
-          outputHtml += `
-            <div class="ai-card">
-              <div class="ai-card-header">${rawTitle}</div>
-              <div class="ai-card-content">${formattedContent}</div>
-            </div>
-          `;
-        }
-      } else {
-        const formattedContent = formatBlockContent(part);
-        outputHtml += `
-          <div class="ai-card intro-card">
-            <div class="ai-card-content">${formattedContent}</div>
-          </div>
-        `;
-      }
-    }
-
-    // Restore Code Blocks
-    outputHtml = outputHtml.replace(/__CODE_BLOCK_PLACEHOLDER_(\d+)__/g, (match, idx) => {
-      return codeBlocks[parseInt(idx)];
-    });
-
-    return outputHtml;
-  }
-
-
 
 })();

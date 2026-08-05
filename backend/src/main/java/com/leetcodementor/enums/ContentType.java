@@ -6,5 +6,6 @@ public enum ContentType {
     HINT_2,
     HINT_3,
     HINT_4,
-    SOLUTION
+    SOLUTION,
+    REVISION
 }

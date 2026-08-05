@@ -87,6 +87,118 @@ async function handleApiRequest(payload) {
   }
 }
 
+// ─────────────────────────────────────────────────────────────────────────
+// Real token streaming (AI mentor console). A one-shot sendMessage/sendResponse
+// can only resolve once, so incremental chunks need a long-lived port instead —
+// this is the 'long-lived streaming' case mentioned in the comment above.
+// fetch() doesn't parse Server-Sent Events for us (and EventSource can't carry a
+// Bearer header), so the SSE frames are parsed by hand off the response stream.
+// ─────────────────────────────────────────────────────────────────────────
+
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name !== 'ai-stream') return;
+
+  let controller = null;
+
+  port.onMessage.addListener((msg) => {
+    if (msg.action === 'startStream') {
+      controller = new AbortController();
+      handleStreamRequest(port, msg.payload, controller);
+    } else if (msg.action === 'abortStream') {
+      if (controller) controller.abort();
+    }
+  });
+
+  port.onDisconnect.addListener(() => {
+    if (controller) controller.abort();
+  });
+});
+
+async function handleStreamRequest(port, payload, controller) {
+  const { path, method, headers, body } = payload;
+
+  try {
+    const response = await fetch(`${BACKEND_URL}${path}`, {
+      method: method || 'POST',
+      headers: headers || {},
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal: controller.signal
+    });
+
+    if (!response.ok || !response.body) {
+      let message = `Server responded with ${response.status}`;
+      try {
+        const errJson = await response.json();
+        if (errJson && errJson.message) message = errJson.message;
+      } catch (e) { /* non-JSON error body, keep default message */ }
+      safePostMessage(port, { type: 'error', message });
+      return;
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      // SSE frames are separated by a blank line.
+      let frameEnd;
+      while ((frameEnd = buffer.indexOf('\n\n')) !== -1) {
+        const rawFrame = buffer.slice(0, frameEnd);
+        buffer = buffer.slice(frameEnd + 2);
+        handleSseFrame(port, rawFrame);
+      }
+    }
+  } catch (error) {
+    if (error.name === 'AbortError') {
+      return; // Intentional client-side abort (user action or superseding request); nothing to report.
+    }
+    safePostMessage(port, { type: 'error', message: error.message || 'Network error occurred.' });
+  }
+}
+
+function handleSseFrame(port, rawFrame) {
+  let eventName = null;
+  const dataLines = [];
+
+  for (const line of rawFrame.split('\n')) {
+    if (line.startsWith('event:')) {
+      eventName = line.slice(6).trim();
+    } else if (line.startsWith('data:')) {
+      dataLines.push(line.slice(5).trim());
+    }
+  }
+
+  const rawData = dataLines.join('\n');
+
+  if (eventName === 'done') {
+    safePostMessage(port, { type: 'done' });
+  } else if (eventName === 'error') {
+    safePostMessage(port, { type: 'error', message: rawData || 'AI generation error.' });
+  } else {
+    // Regular chunks are JSON-encoded strings on the wire (see backend's encodeTokenForWire)
+    // so that tokens which are pure/leading/trailing whitespace survive transport intact.
+    let text = '';
+    try {
+      text = JSON.parse(rawData);
+    } catch (e) {
+      text = rawData;
+    }
+    if (text) safePostMessage(port, { type: 'chunk', text });
+  }
+}
+
+function safePostMessage(port, msg) {
+  try {
+    port.postMessage(msg);
+  } catch (e) {
+    // Port already disconnected (tab closed/navigated away) — nothing more to do.
+  }
+}
+
 async function handleRefreshToken() {
   const data = await chrome.storage.local.get(['refreshToken']);
   const refreshToken = data.refreshToken;

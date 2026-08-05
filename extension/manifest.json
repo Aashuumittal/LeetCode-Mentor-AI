@@ -29,6 +29,7 @@
         "utils/token.js",
         "utils/scraper.js",
         "utils/apiBridge.js",
+        "utils/markdownRenderer.js",
 
         "api/auth.js",
         "api/ai.js",
@@ -37,6 +38,9 @@
         "api/review.js",
         "api/company.js",
         "api/user.js",
+
+        "ui/focusSessionController.js",
+        "ui/codeReviewModal.js",
 
         "content.js"
       ],

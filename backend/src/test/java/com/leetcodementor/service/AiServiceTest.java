@@ -67,7 +67,7 @@ class AiServiceTest {
 
         assertEquals("DONE", response.getStatus());
         assertEquals(cachedValue, response.getContent());
-        verify(groqService, never()).blockingGenerateHint(anyString(), anyString(), anyString(), any(), anyInt());
+        verify(groqService, never()).blockingGenerate(any(), anyString(), anyString(), anyString(), any(), any());
         verify(geminiProvider, never()).callBlocking(anyString(), anyString(), anyString(), any(), any(), any());
     }
 
@@ -78,12 +78,13 @@ class AiServiceTest {
 
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
         when(valueOperations.get(cacheKey)).thenReturn(null);
-        when(groqService.blockingGenerateHint(
+        when(groqService.blockingGenerate(
+                request.getContentType(),
                 request.getProblemTitle(),
                 request.getProblemSlug(),
                 request.getProblemDescription(),
                 request.getApproach(),
-                1
+                request.getLanguage()
         )).thenReturn(generatedValue);
 
         AiGenerateResponse response = aiService.generate(request);
@@ -101,12 +102,13 @@ class AiServiceTest {
 
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
         when(valueOperations.get(cacheKey)).thenReturn(null);
-        when(groqService.blockingGenerateHint(
+        when(groqService.blockingGenerate(
+                request.getContentType(),
                 request.getProblemTitle(),
                 request.getProblemSlug(),
                 request.getProblemDescription(),
                 request.getApproach(),
-                1
+                request.getLanguage()
         )).thenThrow(new RuntimeException("Groq error"));
 
         when(geminiProvider.callBlocking(
@@ -131,12 +133,13 @@ class AiServiceTest {
 
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
         when(valueOperations.get(cacheKey)).thenReturn(null);
-        when(groqService.blockingGenerateHint(
+        when(groqService.blockingGenerate(
+                request.getContentType(),
                 request.getProblemTitle(),
                 request.getProblemSlug(),
                 request.getProblemDescription(),
                 request.getApproach(),
-                1
+                request.getLanguage()
         )).thenThrow(new RuntimeException("Groq error"));
 
         when(geminiProvider.callBlocking(

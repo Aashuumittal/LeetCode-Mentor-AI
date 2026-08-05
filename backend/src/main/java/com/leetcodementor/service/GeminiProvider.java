@@ -53,7 +53,10 @@ public class GeminiProvider implements AiProvider {
     public String codeReview(String code, Language language, String problemSlug) {
         log.info("Calling Gemini Model ({}) for code review...", modelName);
 
-        String systemPrompt = "You are an automated code review bot. Your task is to review the following code snippet and return ONLY a valid, parseable JSON object matching the requested schema.";
+        String systemPrompt = "You are a senior software engineer reviewing a pull request from a candidate " +
+                "preparing for coding interviews. Be specific and reference the actual submitted code in every " +
+                "field — never give generic praise or generic advice. Return ONLY a valid, parseable JSON object " +
+                "matching the requested schema.";
 
         String userPrompt = "Code details:\n" +
                 "- Programming Language: " + language.name() + "\n" +
@@ -62,7 +65,11 @@ public class GeminiProvider implements AiProvider {
                 "-----------------------------------------\n" +
                 code + "\n" +
                 "-----------------------------------------\n\n" +
-                "You MUST respond ONLY with a JSON object. Do not include markdown code block characters like ```json or any other conversational text. Ensure fields have correct types. If no issues or optimizations are found, return empty arrays.\n\n" +
+                "You MUST respond ONLY with a JSON object. Do not include markdown code block characters like ```json or any other conversational text. " +
+                "Ensure fields have correct types. If no issues are found in a list-type field, return an empty array. " +
+                "Every string field must reference something concrete from the submitted code (a variable name, a line, a specific construct) " +
+                "— do not write generic statements that could apply to any code. If the solution is already optimal, say so explicitly in " +
+                "finalVerdict and explain WHY, instead of inventing improvements.\n\n" +
                 "JSON Schema:\n" +
                 "{\n" +
                 "  \"syntaxIssues\": [\n" +
@@ -81,13 +88,25 @@ public class GeminiProvider implements AiProvider {
                 "  \"timeComplexity\": {\n" +
                 "    \"current\": \"e.g., O(N^2)\",\n" +
                 "    \"optimized\": \"e.g., O(N)\",\n" +
-                "    \"explanation\": \"Brief complexity analysis\"\n" +
+                "    \"explanation\": \"Brief complexity analysis referencing the actual loops/calls in the code\"\n" +
                 "  },\n" +
                 "  \"spaceComplexity\": {\n" +
                 "    \"current\": \"e.g., O(1)\",\n" +
                 "    \"optimized\": \"e.g., O(N)\",\n" +
-                "    \"explanation\": \"Brief memory usage analysis\"\n" +
-                "  }\n" +
+                "    \"explanation\": \"Brief memory usage analysis referencing the actual data structures used\"\n" +
+                "  },\n" +
+                "  \"correctness\": \"Does the code correctly solve the stated problem? Reference specific lines/logic.\",\n" +
+                "  \"edgeCasesMissed\": [\"Specific edge case the submitted code does not handle, e.g. empty input, single element, duplicates, overflow\"],\n" +
+                "  \"readability\": \"Comment on readability, referencing specific lines or constructs\",\n" +
+                "  \"variableNaming\": \"Comment on specific variable names in the code — call out any that are unclear\",\n" +
+                "  \"modularity\": \"Comment on whether the code should be broken into helper functions/methods, referencing the actual structure\",\n" +
+                "  \"potentialBugs\": [\"A specific potential bug referencing a line or variable in the submitted code\"],\n" +
+                "  \"interviewFeedback\": \"How this submission would land in a real interview — communication, structure, correctness under pressure\",\n" +
+                "  \"score\": 7,\n" +
+                "  \"suggestedImprovements\": [\"A specific, actionable improvement referencing the submitted code\"],\n" +
+                "  \"alternativeSolution\": \"A better alternative approach in prose, or null if the current solution is already optimal\",\n" +
+                "  \"bestPractices\": [\"A specific best-practice callout referencing the submitted code\"],\n" +
+                "  \"finalVerdict\": \"One paragraph final verdict. If already optimal, explicitly explain why instead of inventing critique.\"\n" +
                 "}";
 
         return blockChatCompletion(systemPrompt, userPrompt);

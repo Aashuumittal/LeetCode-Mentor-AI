@@ -3,6 +3,7 @@ package com.leetcodementor.service;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.leetcodementor.enums.Approach;
+import com.leetcodementor.enums.ContentType;
 import com.leetcodementor.enums.Language;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -26,70 +27,27 @@ public class GroqService {
     private final ObjectMapper objectMapper = new ObjectMapper();
     private static final String MODEL_NAME = "llama-3.3-70b-versatile";
 
-    public Flux<ServerSentEvent<String>> explainQuestion(String title, String slug, String description) {
-        log.info("Sending explainQuestion request to Groq API...");
+    /**
+     * Blocking mentor-content generation (Explain/Hints/Solution/Revision). Prompts always
+     * come from AiPromptBuilder — the single source of truth shared with the streaming path
+     * and with the Gemini fallback provider.
+     */
+    public String blockingGenerate(ContentType contentType, String title, String slug, String description,
+                                    Approach approach, Language language) {
+        String systemPrompt = AiPromptBuilder.getSystemPrompt(contentType);
+        String userPrompt = AiPromptBuilder.getUserPrompt(title, slug, description, approach, contentType, language);
+        return blockChatCompletion(systemPrompt, userPrompt);
+    }
 
-        String systemPrompt = "You are LeetCode Mentor AI, a world-class Data Structures and Algorithms (DSA) coach. " +
-                "Help the user learn DSA through structured guidance. Do NOT write or output any code implementations.";
-
-        String userPrompt = String.format(
-                "Please explain the following LeetCode problem clearly:\n" +
-                        "Title: %s (Slug: %s)\n" +
-                        "Description:\n%s\n\n" +
-                        "You MUST return clean markdown. You MUST structure your response with the following headers exactly (in this order):\n" +
-                        "### Problem Summary\n" +
-                        "### Intuition\n" +
-                        "### Example\n" +
-                        "### Approaches\n" +
-                        "### Complexity\n" +
-                        "### Companies Asked\n" +
-                        "### Interview Priority\n\n" +
-                        "Do NOT include any other section headers or code implementations.",
-                title, slug, description
-        );
-
+    /**
+     * Streaming counterpart of {@link #blockingGenerate}, used by the real token-streaming
+     * endpoint. Same prompts, same content types, just emitted incrementally over SSE.
+     */
+    public Flux<ServerSentEvent<String>> streamGenerate(ContentType contentType, String title, String slug, String description,
+                                                        Approach approach, Language language) {
+        String systemPrompt = AiPromptBuilder.getSystemPrompt(contentType);
+        String userPrompt = AiPromptBuilder.getUserPrompt(title, slug, description, approach, contentType, language);
         return streamChatCompletion(systemPrompt, userPrompt);
-    }
-
-    public Flux<ServerSentEvent<String>> bruteForce(String title, String slug, String description, Language language) {
-        log.info("Sending bruteForce request to Groq API...");
-        return streamSolution(title, slug, description, Approach.BRUTEFORCE, language);
-    }
-
-    public Flux<ServerSentEvent<String>> optimizedApproach(String title, String slug, String description, Language language) {
-        log.info("Sending optimizedApproach request to Groq API...");
-        return streamSolution(title, slug, description, Approach.OPTIMIZED, language);
-    }
-
-    public Flux<ServerSentEvent<String>> optimalApproach(String title, String slug, String description, Language language) {
-        log.info("Sending optimalApproach request to Groq API...");
-        return streamSolution(title, slug, description, Approach.OPTIMAL, language);
-    }
-
-    public Flux<ServerSentEvent<String>> generateHint(String title, String slug, String description, Approach approach, int hintLevel) {
-        log.info("Sending generateHint request (level {}) to Groq API...", hintLevel);
-
-        String systemPrompt = "You are LeetCode Mentor AI, a world-class Data Structures and Algorithms (DSA) coach. " +
-                "Help the user learn DSA through guidance rather than giving code answers immediately.";
-
-        StringBuilder sb = new StringBuilder();
-        sb.append(String.format("Provide Hint %d for the %s approach of the following problem:\n", hintLevel, approach.name()))
-                .append("Title: ").append(title).append("\n")
-                .append("Description:\n").append(description).append("\n\n");
-
-        switch (hintLevel) {
-            case 1 -> sb.append("Guidelines: Keep it high-level and conceptual. Give a nudge in the right direction. ")
-                    .append("Do NOT talk about specific data structures or write code. Explain the basic mathematical or logical idea behind this approach.");
-            case 2 -> sb.append("Guidelines: Suggest the appropriate data structure(s) (e.g., Stack, Hash Map, Two Pointers) and the algorithmic framework. ")
-                    .append("Explain *why* this choice fits the problem. Do NOT write code.");
-            case 3 -> sb.append("Guidelines: Explain the state transitions, loop invariants, pointer moves, or boundary conditions needed for implementation. ")
-                    .append("Give a pseudocode-like explanation of the logic, but do NOT write real code.");
-            case 4 -> sb.append("Guidelines: Describe how to dry-run the logic step-by-step on a small test case. ")
-                    .append("List critical edge cases the user must write checks for (e.g., empty arrays, single element, negative values). Do NOT write code.");
-            default -> throw new IllegalArgumentException("Invalid hint level: " + hintLevel);
-        }
-
-        return streamChatCompletion(systemPrompt, sb.toString());
     }
 
     /**
@@ -124,7 +82,10 @@ public class GroqService {
     public String codeReview(String code, Language language, String problemSlug) {
         log.info("Sending codeReview request to Groq API...");
 
-        String systemPrompt = "You are an automated code review bot. Your task is to review the following code snippet and return ONLY a valid, parseable JSON object matching the requested schema.";
+        String systemPrompt = "You are a senior software engineer reviewing a pull request from a candidate " +
+                "preparing for coding interviews. Be specific and reference the actual submitted code in every " +
+                "field — never give generic praise or generic advice. Return ONLY a valid, parseable JSON object " +
+                "matching the requested schema.";
 
         String userPrompt = "Code details:\n" +
                 "- Programming Language: " + language.name() + "\n" +
@@ -133,7 +94,11 @@ public class GroqService {
                 "-----------------------------------------\n" +
                 code + "\n" +
                 "-----------------------------------------\n\n" +
-                "You MUST respond ONLY with a JSON object. Do not include markdown code block characters like ```json or any other conversational text. Ensure fields have correct types. If no issues or optimizations are found, return empty arrays.\n\n" +
+                "You MUST respond ONLY with a JSON object. Do not include markdown code block characters like ```json or any other conversational text. " +
+                "Ensure fields have correct types. If no issues are found in a list-type field, return an empty array. " +
+                "Every string field must reference something concrete from the submitted code (a variable name, a line, a specific construct) " +
+                "— do not write generic statements that could apply to any code. If the solution is already optimal, say so explicitly in " +
+                "finalVerdict and explain WHY, instead of inventing improvements.\n\n" +
                 "JSON Schema:\n" +
                 "{\n" +
                 "  \"syntaxIssues\": [\n" +
@@ -152,34 +117,28 @@ public class GroqService {
                 "  \"timeComplexity\": {\n" +
                 "    \"current\": \"e.g., O(N^2)\",\n" +
                 "    \"optimized\": \"e.g., O(N)\",\n" +
-                "    \"explanation\": \"Brief complexity analysis\"\n" +
+                "    \"explanation\": \"Brief complexity analysis referencing the actual loops/calls in the code\"\n" +
                 "  },\n" +
                 "  \"spaceComplexity\": {\n" +
                 "    \"current\": \"e.g., O(1)\",\n" +
                 "    \"optimized\": \"e.g., O(N)\",\n" +
-                "    \"explanation\": \"Brief memory usage analysis\"\n" +
-                "  }\n" +
+                "    \"explanation\": \"Brief memory usage analysis referencing the actual data structures used\"\n" +
+                "  },\n" +
+                "  \"correctness\": \"Does the code correctly solve the stated problem? Reference specific lines/logic.\",\n" +
+                "  \"edgeCasesMissed\": [\"Specific edge case the submitted code does not handle, e.g. empty input, single element, duplicates, overflow\"],\n" +
+                "  \"readability\": \"Comment on readability, referencing specific lines or constructs\",\n" +
+                "  \"variableNaming\": \"Comment on specific variable names in the code — call out any that are unclear\",\n" +
+                "  \"modularity\": \"Comment on whether the code should be broken into helper functions/methods, referencing the actual structure\",\n" +
+                "  \"potentialBugs\": [\"A specific potential bug referencing a line or variable in the submitted code\"],\n" +
+                "  \"interviewFeedback\": \"How this submission would land in a real interview — communication, structure, correctness under pressure\",\n" +
+                "  \"score\": 7,\n" +
+                "  \"suggestedImprovements\": [\"A specific, actionable improvement referencing the submitted code\"],\n" +
+                "  \"alternativeSolution\": \"A better alternative approach in prose, or null if the current solution is already optimal\",\n" +
+                "  \"bestPractices\": [\"A specific best-practice callout referencing the submitted code\"],\n" +
+                "  \"finalVerdict\": \"One paragraph final verdict. If already optimal, explicitly explain why instead of inventing critique.\"\n" +
                 "}";
 
         return blockChatCompletion(systemPrompt, userPrompt);
-    }
-
-    private Flux<ServerSentEvent<String>> streamSolution(String title, String slug, String description, Approach approach, Language language) {
-        String systemPrompt = "You are LeetCode Mentor AI, a world-class Data Structures and Algorithms (DSA) coach.";
-
-        String userPrompt = String.format(
-                "Provide the full Solution for the %s approach in %s for the following problem:\n" +
-                        "Title: %s (Slug: %s)\n" +
-                        "Description:\n%s\n\n" +
-                        "Guidelines:\n" +
-                        "1. Write clean, complete, production-ready, and well-commented code.\n" +
-                        "2. Explain the code structure and line-by-line highlights briefly.\n" +
-                        "3. State the Time Complexity and Space Complexity clearly with brief proofs/explanations.\n" +
-                        "Format the code block using markdown syntax.",
-                approach.name(), language.name(), title, slug, description
-        );
-
-        return streamChatCompletion(systemPrompt, userPrompt);
     }
 
     private Flux<ServerSentEvent<String>> streamChatCompletion(String systemPrompt, String userPrompt) {
@@ -210,11 +169,10 @@ public class GroqService {
                         .data(encodeTokenForWire(text))
                         .build())
                 .concatWith(Flux.just(ServerSentEvent.<String>builder().event("done").data(encodeTokenForWire("[DONE]")).build()))
-                .doOnCancel(() -> log.info("Groq streaming request was cancelled by client."))
-                .onErrorResume(e -> {
-                    log.error("Error during streaming Groq content", e);
-                    return Flux.just(ServerSentEvent.<String>builder().event("error").data("AI generation error: " + e.getMessage()).build());
-                });
+                .doOnCancel(() -> log.info("Groq streaming request was cancelled by client."));
+                // Deliberately no onErrorResume here: errors must propagate as a real Reactor
+                // error signal so the caller (AiService) can fall back to Gemini. Swallowing
+                // them into a fake "event:error" SSE would make that fallback unreachable.
     }
 
     private String blockChatCompletion(String systemPrompt, String userPrompt) {
@@ -301,82 +259,5 @@ public class GroqService {
             return wcre.getStatusCode().value() == 429;
         }
         return false;
-    }
-
-    // Blocking versions for prefetch
-
-    public String blockingExplainQuestion(String title, String slug, String description) {
-        String systemPrompt = "You are LeetCode Mentor AI, a world-class DSA coach. Do NOT write code implementations.";
-        String userPrompt = String.format(
-                "Explain the following LeetCode problem under 150 words total.\n" +
-                "Title: %s (Slug: %s)\nDescription:\n%s\n\n" +
-                "You MUST NOT discuss any approaches (bruteforce, optimized, optimal, etc.), time/space complexity analysis, or long essays.\n" +
-                "Return clean markdown with exactly these sections, in this order, and nothing else:\n" +
-                "## Problem Summary\n" +
-                "[2-3 lines maximum explaining the problem clearly]\n\n" +
-                "## Example\n" +
-                "[One simple example from the problem, explained step by step]\n\n" +
-                "## Key Observations\n" +
-                "[Maximum 3 short bullet points only]\n\n" +
-                "## Companies Asked\n" +
-                "[List companies known to ask this problem, with estimated frequency, kept extremely brief]\n\n" +
-                "## Interview Priority\n" +
-                "[High, Medium, or Low only]\n\n" +
-                "Total word count MUST be under 150 words.",
-                title, slug, description);
-        return blockChatCompletion(systemPrompt, userPrompt);
-    }
-
-    public String blockingGenerateHint(String title, String slug, String description, Approach approach, int hintLevel) {
-        String systemPrompt = "You are LeetCode Mentor AI, a world-class DSA coach. Help the user learn through guidance rather than giving code answers immediately.";
-        StringBuilder sb = new StringBuilder();
-        sb.append(String.format("Provide Hint %d for the %s approach of:\nTitle: %s\nDescription:\n%s\n\n",
-                hintLevel, approach.name(), title, description));
-        switch (hintLevel) {
-            case 1 -> sb.append("Guidelines:\n")
-                    .append("1. Provide MAXIMUM 2 lines of text.\n")
-                    .append("2. Give a high-level conceptual direction only. Do NOT mention specific data structures, algorithms, or code.");
-            case 2 -> sb.append("Guidelines:\n")
-                    .append("1. Provide MAXIMUM 3 lines of text.\n")
-                    .append("2. Reveal one small, important observation. Do NOT reveal the full algorithm or approach. No code.");
-            case 3 -> sb.append("Guidelines:\n")
-                    .append("1. Provide MAXIMUM 5 lines of text.\n")
-                    .append("2. Reveal the main implementation idea or core logic. No code.");
-            case 4 -> sb.append("Guidelines:\n")
-                    .append("1. Provide MAXIMUM 8 lines of text.\n")
-                    .append("2. Reveal the full algorithm/logic steps and call out important edge cases (e.g. empty input, overflow, boundary checks). No code.");
-            default -> throw new IllegalArgumentException("Invalid hint level: " + hintLevel);
-        }
-        return blockChatCompletion(systemPrompt, sb.toString());
-    }
-
-    public String blockingBruteForce(String title, String slug, String description, Language language) {
-        return blockingSolution(title, slug, description, Approach.BRUTEFORCE, language);
-    }
-
-    public String blockingOptimizedApproach(String title, String slug, String description, Language language) {
-        return blockingSolution(title, slug, description, Approach.OPTIMIZED, language);
-    }
-
-    public String blockingOptimalApproach(String title, String slug, String description, Language language) {
-        return blockingSolution(title, slug, description, Approach.OPTIMAL, language);
-    }
-
-    private String blockingSolution(String title, String slug, String description, Approach approach, Language language) {
-        String systemPrompt = "You are LeetCode Mentor AI, a world-class DSA coach.";
-        String userPrompt = String.format(
-                "Provide the full %s solution in %s for:\nTitle: %s (Slug: %s)\nDescription:\n%s\n\n" +
-                "You MUST return clean markdown. You MUST structure your response with the following headers exactly (in this order) and nothing else:\n" +
-                "## Idea\n" +
-                "[A very short and concise explanation of the idea]\n\n" +
-                "## %s Code\n" +
-                "[Complete and clean implementation in a markdown code block]\n\n" +
-                "## Time Complexity\n" +
-                "[Provide the time complexity class like O(N) with a 1-line justification]\n\n" +
-                "## Space Complexity\n" +
-                "[Provide the space complexity class like O(1) with a 1-line justification]\n\n" +
-                "Do NOT include any essays, long discussions, or other headers.",
-                approach.name(), language.name(), title, slug, description, language.name());
-        return blockChatCompletion(systemPrompt, userPrompt);
     }
 }

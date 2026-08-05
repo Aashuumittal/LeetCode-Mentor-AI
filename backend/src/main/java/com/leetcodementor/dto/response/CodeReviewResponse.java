@@ -20,6 +20,19 @@ public class CodeReviewResponse {
     private Complexity timeComplexity;
     private Complexity spaceComplexity;
 
+    private String correctness;
+    private List<String> edgeCasesMissed;
+    private String readability;
+    private String variableNaming;
+    private String modularity;
+    private List<String> potentialBugs;
+    private String interviewFeedback;
+    private Integer score;
+    private List<String> suggestedImprovements;
+    private String alternativeSolution;
+    private List<String> bestPractices;
+    private String finalVerdict;
+
     @Data
     @Builder
     @NoArgsConstructor

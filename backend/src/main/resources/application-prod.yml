@@ -1,13 +1,26 @@
+# Production Profile for Render / Neon Deployment
+# Note on ddl-auto: We configure 'update' instead of 'validate' because 'validate' fails on an
+# empty database initialisation, whereas 'update' safely creates or updates tables without dropping data.
+# Migration tools like Flyway or Liquibase are planned as a future improvement for strict versioned migrations.
+
 spring:
   jpa:
     hibernate:
-      ddl-auto: validate
+      ddl-auto: update
     show-sql: false
   sql:
     init:
       mode: never
 
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+
 logging:
   level:
+    root: INFO
+    com.leetcodementor: INFO
     org.hibernate.SQL: ERROR
     org.hibernate.type.descriptor.sql.BasicBinder: ERROR

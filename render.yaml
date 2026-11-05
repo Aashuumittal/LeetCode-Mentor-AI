@@ -1,0 +1,86 @@
+# ==============================================================================
+# Render Infrastructure as Code (Blueprint)
+# Deploy LeetCode Mentor AI backend on Render Free Tier
+# ==============================================================================
+services:
+  - type: web
+    name: leetcode-mentor-backend
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    plan: free
+    healthCheckPath: /actuator/health
+    autoDeploy: true
+
+    envVars:
+      # Activate production profile (disables swagger, uses ddl-auto update, quiet logs)
+      - key: SPRING_PROFILES_ACTIVE
+        value: prod
+
+      # Database connection settings (Neon PostgreSQL uses port 5432 and SSL require)
+      - key: DB_PORT
+        value: "5432"
+      - key: DB_SSLMODE
+        value: require
+
+      # Redis cache settings (Upstash uses TLS on port 6379 and username default)
+      - key: REDIS_PORT
+        value: "6379"
+      - key: REDIS_USERNAME
+        value: default
+      - key: REDIS_SSL_ENABLED
+        value: "true"
+
+      # JWT token expiry defaults (15 min access, 30 days refresh)
+      - key: JWT_ACCESS_EXPIRY
+        value: "900000"
+      - key: JWT_REFRESH_EXPIRY
+        value: "2592000000"
+
+      # Fallback AI Model configuration
+      - key: GEMINI_MODEL
+        value: gemini-2.5-flash
+      - key: GEMINI_API_URL
+        value: https://generativelanguage.googleapis.com
+
+      # ------------------------------------------------------------------------
+      # Secrets & Environment-Specific Variables (Set in Render Dashboard)
+      # Marked with sync: false to prevent committing secrets to source control.
+      # ------------------------------------------------------------------------
+      # Neon PostgreSQL hostname (e.g. ep-xyz.us-east-2.aws.neon.tech)
+      - key: DB_HOST
+        sync: false
+      # Neon PostgreSQL database name (e.g. neondb)
+      - key: DB_NAME
+        sync: false
+      # Neon PostgreSQL username
+      - key: DB_USERNAME
+        sync: false
+      # Neon PostgreSQL password
+      - key: DB_PASSWORD
+        sync: false
+
+      # Upstash Redis host (e.g. us1-xyz.upstash.io)
+      - key: REDIS_HOST
+        sync: false
+      # Upstash Redis password
+      - key: REDIS_PASSWORD
+        sync: false
+
+      # Cryptographically random Base64 secret key (generate with: openssl rand -base64 48)
+      - key: JWT_SECRET
+        sync: false
+
+      # Primary AI provider API key (Groq Llama 3.3 70B)
+      - key: GROQ_API_KEY
+        sync: false
+      # Fallback AI provider API key (Google Gemini)
+      - key: GEMINI_API_KEY
+        sync: false
+      # Optional future AI provider API key (OpenRouter)
+      - key: OPENROUTER_API_KEY
+        sync: false
+
+      # Chrome extension origin (e.g. chrome-extension://* or chrome-extension://<id>)
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false

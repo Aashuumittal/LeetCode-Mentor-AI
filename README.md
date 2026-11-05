@@ -1,133 +1,42 @@
-# 🚀 LeetCode AI Mentor 
+# 🚀 LeetCode AI Mentor
 
 ### An AI-Powered Chrome Extension for Learning DSA the Right Way
 
-
-LeetCode Mentor AI is designed to transform the way you practice Data Structures and Algorithms. Instead of directly revealing solutions, it guides you step-by-step using structured hints, AI-powered explanations, code reviews, and revision tracking — helping you truly understand problems rather than memorize answers.
+LeetCode Mentor AI is designed to transform the way you practice Data Structures and Algorithms. Instead of directly revealing solutions, it guides you step-by-step using structured hints, AI-powered explanations, code reviews, and spaced repetition revision tracking — helping you truly understand problems rather than memorize answers.
 
 ---
 
 ## ✨ Features
-```
-🔍 Explain Question
 
+### 🔍 Explain Question
 Before jumping into coding, it's crucial to fully understand the problem. This feature provides:
+* Clear breakdown of problem statements
+* Key observations and constraints
+* Hidden patterns and insights
+* Intuition behind solving the problem
 
-Clear breakdown of problem statements
-Key observations and constraints
-Hidden patterns and insights
-Intuition behind solving the problem
+### 💡 Progressive Hint System
+Each problem is carefully structured into 3 approaches (**Brute Force**, **Better**, **Optimal**). Each approach contains 4 progressive hints followed by a complete solution with complexity analysis, ensuring guided learning at every step.
 
-This ensures you start with the right mindset and approach, rather than guessing blindly.
-```
----
-## 💡 Progressive Hint System
+### 🧠 Spaced Repetition Revision
+Automatically schedules problems for spaced review (Day 3, Day 7 intervals). Helps retain tricky edge cases and core problem-solving intuition over time.
 
-```
-Each problem is carefully structured into 3 different approaches, allowing you to gradually improve your thinking
-from basic to optimal solutions.
+### 📝 AI Code Review
+Submit your code snippet directly from the LeetCode editor to receive:
+* Code correctness check
+* Time & Space complexity analysis
+* Unhandled edge cases
+* Modularity and variable naming feedback
+* Interview readiness score (1-10)
 
-Each approach contains 4 progressive hints followed by a complete solution, ensuring guided learning at every step.
+### 📊 Streak & Progress Tracking
+* Real-time streak tracking
+* Hint unlock progress per approach
+* Overall user statistics
 
-✅ Approach 1 (Basic / Brute Force)
-
-This approach focuses on building a foundational understanding.
-
-Hint 1 → Understand the core idea and basic intuition
-Hint 2 → Think about a straightforward brute force method
-Hint 3 → Identify inefficiencies in this approach
-Hint 4 → Refine the brute force logic step-by-step
-✅ Solution → Complete brute force solution with detailed explanation and time/space complexity
-
-✅ Approach 2 (Better / Optimized)
-
-This stage improves upon brute force by introducing smarter techniques.
-
-Hint 1 → Identify patterns that can optimize the brute force solution
-Hint 2 → Introduce better data structures or improved logic
-Hint 3 → Reduce time complexity through optimization
-Hint 4 → Finalize the improved approach
-✅ Solution → Optimized solution with explanation and complexity analysis
-
-✅ Approach 3 (Optimal)
-
-This approach focuses on achieving the most efficient solution possible.
-
-Hint 1 → Think in terms of advanced patterns (Greedy, DP, Sliding Window, etc.)
-Hint 2 → Identify key observations required for optimal performance
-Hint 3 → Build the most efficient logic
-Hint 4 → Refine for best possible performance
-✅ Solution → Optimal solution with full explanation and complexity breakdown
-
-This structured learning system ensures:
-
-Deep conceptual clarity
-Strong problem-solving skills
-Reduced dependency on direct solutions
-```
----
-## 🧠 AI Code Review
-```
-After solving a problem, you can submit your code for AI-powered feedback.
-
-The system analyzes your solution and provides:
-
-Logical errors and potential bugs
-Edge case handling suggestions
-Time and space complexity improvements
-Optimization opportunities
-Code readability and structure feedback
-
-This helps you learn from your mistakes and improve continuously.
-```
----
-## 🔄 Revision System
-```
-To ensure long-term retention, the extension includes a revision system based on spaced repetition.
-
-You can revisit problems at key intervals:
-
-Day 3 → Reinforce initial understanding
-Day 7 → Strengthen memory and recall
-
-This approach helps in:
-
-Retaining concepts longer
-Improving recall speed during interviews
-Building confidence in problem-solving
-```
----
-
-## 🏢 Company Frequency Analysis
-```
-Understand the real-world importance of each problem by analyzing:
-
-Companies that frequently ask the question
-Interview frequency trends
-Priority level for preparation
-Common patterns used in interviews
-
-This helps you focus on high-impact problems.
-```
----
-
-## 📈 User Progress Tracking
-```
-Track your learning journey with detailed analytics:
-
-Total solved questions
-Revision history
-Daily streak tracking
-Hint usage progress
-Overall learning statistics
-
-This keeps you motivated and consistent.
-```
 ---
 
 ## 🖼️ Screenshots
-
-We design LeetCode Mentor AI with state-of-the-art visual excellence:
 
 | 🔍 Explain Question | 🧠 Revise Question |
 | :---: | :---: |
@@ -139,9 +48,7 @@ We design LeetCode Mentor AI with state-of-the-art visual excellence:
 
 ---
 
-## 📐 Architecture Diagram
-
-Below is the conceptual architecture showing how the Chrome extension communicates with the Spring Boot backend and various external systems.
+## 📐 Architecture & AI Resilience Chain
 
 ```mermaid
 graph TD
@@ -153,11 +60,12 @@ graph TD
     subgraph Backend ["Server Side (Spring Boot)"]
         EXT <--> |HTTP REST / JWT / SSE Streams| API[Spring Boot REST API]
         API <--> |Spaced Repetition / Streaks / Progress| DB[(PostgreSQL Database)]
-        API <--> |Session Tokens / API Cache / Rate Limits| REDIS[(Redis Cache)]
+        API <--> |API Cache / Rate Limits| REDIS[(Redis Cache)]
     end
 
-    subgraph AI ["AI Services"]
-        API <--> |Llama 3.3 70B Requests| GROQ[Groq Cloud API]
+    subgraph AI ["AI Services (Resilience Fallback Chain)"]
+        API --> |1. Primary Model| GROQ[Groq Cloud: Llama 3.3 70B]
+        API -.-> |2. Automatic Fallback| GEMINI[Google Gemini 2.5 Flash]
     end
 
     classDef client fill:#7f5af0,stroke:#2cb67d,stroke-width:2px,color:#fff;
@@ -166,76 +74,61 @@ graph TD
     
     class LE,EXT,UI client;
     class API,DB,REDIS server;
-    class GROQ ai;
+    class GROQ,GEMINI ai;
 ```
 
 ---
+
 ## 🛠 Tech Stack
 
 ### Frontend
-```
-Chrome Extension (Manifest V3)
-HTML, CSS, JavaScript
-Lightweight and responsive UI
-```
-### Backend
-```
-Java 21
-Spring Boot 3
-Spring Security
-Spring Data JPA
-RESTful APIs
-```
-### Database
-```
-PostgreSQL (for persistent user data)
-```
-### Cache
-```
-Redis (for fast AI response caching)
-```
-### AI Providers
-```
-Groq
-Model: llama-3.3-70b-versatile (Primary)
-Gemini
-Model: gemini-2.5-flash (Fallback)
-```
-### Deployment
-```
-AWS EC2 (Backend hosting)
-Upstash Redis (Cloud caching)
-Neon PostgreSQL (Managed database)
-```
----
-## 🔐 Authentication
-```
-The application ensures secure access using:
+* Chrome Extension (Manifest V3)
+* Vanilla JavaScript, HTML5, Glassmorphic CSS3
+* Content Script DOM injection with Shadow DOM encapsulation
 
-JWT Access Tokens for authentication
-Refresh Tokens for session management
-Persistent login support
-Spring Security integration
-BCrypt password encryption for safety
-```
+### Backend
+* Java 21 (Eclipse Temurin)
+* Spring Boot 3.3.0 (Spring Web, WebFlux, Spring Security, Spring Data JPA, Actuator)
+* HikariCP (Tuned for scale-to-zero serverless PostgreSQL)
+* JJWT 0.12.5 (HMAC-SHA256 Stateless Authentication)
+
+### Infrastructure & Persistence
+* **PostgreSQL 16**: Neon Serverless Postgres (production) / Docker Postgres (local)
+* **Redis 7**: Upstash Redis with TLS (production) / Docker Redis (local)
+* **AI Providers**: Groq API (`llama-3.3-70b-versatile`) as primary, Google Gemini (`gemini-2.5-flash`) as fallback
+
 ---
 
 ## 🔧 Environment Variables
-```
-SERVER_PORT=
-DB_HOST=
-DB_PORT=
-DB_NAME=
-DB_USERNAME=
-DB_PASSWORD=
-REDIS_HOST=
-REDIS_PORT=
-REDIS_USERNAME=
-REDIS_PASSWORD=
-JWT_SECRET=
-GROQ_API_KEY=
-GEMINI_API_KEY=
-```
+
+All configuration is driven by environment variables:
+
+| Variable | Required | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `SPRING_PROFILES_ACTIVE` | No | `dev` | Active profile: `dev` for local, `prod` for production |
+| `SERVER_PORT` / `PORT` | No | `9094` | HTTP server listening port (Render sets `PORT`) |
+| `DB_HOST` | Yes | `postgres` | PostgreSQL hostname (e.g. `ep-xyz.neon.tech`) |
+| `DB_PORT` | No | `5432` | PostgreSQL port |
+| `DB_NAME` | Yes | `leetcode_mentor` | PostgreSQL database name |
+| `DB_USERNAME` | Yes | `postgres` | PostgreSQL database user |
+| `DB_PASSWORD` | Yes | - | PostgreSQL database password |
+| `DB_SSLMODE` | No | `prefer` | SSL mode (`prefer` for local Docker, `require` for Neon) |
+| `REDIS_HOST` | Yes | `redis` | Redis host (e.g. `us1-xyz.upstash.io`) |
+| `REDIS_PORT` | No | `6379` | Redis port |
+| `REDIS_USERNAME` | No | `default` | Redis username (Upstash default: `default`, local: empty) |
+| `REDIS_PASSWORD` | No | (empty) | Redis password (Upstash password, local: empty) |
+| `REDIS_SSL_ENABLED` | No | `false` | Enable TLS (`false` for local Docker, `true` for Upstash) |
+| `JWT_SECRET` | Yes | - | Cryptographic Base64 secret (>= 32 bytes / 256 bits) |
+| `JWT_ACCESS_EXPIRY` | No | `900000` | Access token lifespan in ms (15 minutes) |
+| `JWT_REFRESH_EXPIRY` | No | `2592000000` | Refresh token lifespan in ms (30 days) |
+| `GROQ_API_KEY` | Yes | - | Groq Cloud API key for Llama 3.3 70B |
+| `GROQ_API_URL` | No | (Groq URL) | Groq chat completions endpoint URL |
+| `GEMINI_API_KEY` | No | (empty) | Google Gemini API key for fallback inference |
+| `GEMINI_API_URL` | No | (Gemini URL) | Google Generative Language API base URL |
+| `GEMINI_MODEL` | No | `gemini-2.5-flash` | Gemini model name |
+| `OPENROUTER_API_KEY` | No | (empty) | OpenRouter API key (optional/reserved) |
+| `CORS_ALLOWED_ORIGINS` | No | `chrome-extension://*` | Comma-separated allowed origins (wildcard extension pattern) |
+
 ---
 
 ## ⚡ API Endpoints
@@ -244,35 +137,53 @@ GEMINI_API_KEY=
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
 | `POST` | `/api/auth/register` | Register a new user account. |
-| `POST` | `/api/auth/login` | Log in existing user and obtain session. |
-| `POST` | `/api/auth/refresh` | Invalidate current access token and issue a fresh one. |
-| `POST` | `/api/auth/logout` | Clear user session cookies and revoke tokens. |
+| `POST` | `/api/auth/login` | Authenticate user and return access & refresh JWT tokens. |
+| `POST` | `/api/auth/refresh` | Refresh an expired access token using a valid refresh token. |
+| `POST` | `/api/auth/logout` | Revoke active refresh token. |
 
-### 🤖 AI Generation & Prefetching (`/api/ai`)
+### 🤖 AI Generation & Mentorship (`/api/ai`)
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
-| `POST` | `/api/ai/generate` | Retreive cached suggestion or status (SUCCESS/PENDING/FAILED) for polling. |
-| `POST` | `/api/ai/prefetch` | Trigger asynchronous backend background generation for all hints. |
-| `GET` | `/api/ai/prefetch-status`| Fetch real-time progress of ongoing prefetch tasks. |
+| `POST` | `/api/ai/generate` | Synchronous AI response (checks Redis cache -> Groq -> Gemini fallback). |
+| `POST` | `/api/ai/generate/stream` | Server-Sent Events (SSE) token stream for real-time hint generation. |
+| `POST` | `/api/ai/gemini/generate` | Direct Gemini rescue generation. |
 
 ### 🔄 Spaced Repetition Revision (`/api/revision`)
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
-| `GET` | `/api/revision/queue` | Retrieve current queue of problems scheduled for space-review. |
-| `POST` | `/api/revision/complete`| Complete review session and schedule the next interval. |
-| `GET` | `/api/revision/pending` | Fetch statistics on overdue/pending revision reviews. |
+| `GET` | `/api/revision/queue` | Fetch today's revision queue (Day 3 & Day 7 problems). |
+| `POST` | `/api/revision/complete` | Mark a revision problem completed and update spaced schedule. |
+| `GET` | `/api/revision/pending` | Fetch count of pending/overdue revisions. |
 
 ### 🔍 Code Review (`/api/review`)
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
-| `POST` | `/api/review/code` | Submit user solution for edge-case and performance analysis. |
+| `POST` | `/api/review/code` | Submit user solution for automated code review & complexity analysis. |
 
 ### 📊 Progress Tracking (`/api/progress`)
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
-| `GET` | `/api/progress/{problemSlug}` | Get current user's hints unlocked status for the question. |
-| `POST` | `/api/progress/update` | Update hint progress counts for the session. |
-| `POST` | `/api/progress/solve` | Mark the problem as solved, saving to stats. |
+| `GET` | `/api/progress/{problemSlug}` | Retrieve unlocked hints status across approaches for a problem. |
+| `POST` | `/api/progress/update` | Update progressive hint count for the current session. |
+| `POST` | `/api/progress/solve` | Mark the problem as solved and record user stats. |
+
+### 👤 User Profile (`/api/user`)
+| Method | Endpoint | Description |
+| :--- | :--- | :--- |
+| `GET` | `/api/user/me` | Fetch current authenticated user's stats, streak, and problem totals. |
+| `POST` | `/api/user/reset` | Reset all user progress and stats back to zero. |
+
+### 🏢 Company Question Tags (`/api/company-questions`)
+| Method | Endpoint | Description |
+| :--- | :--- | :--- |
+| `GET` | `/api/company-questions` | List questions tagged for a specific company and difficulty. |
+| `GET` | `/api/company-questions/problem` | Get company frequency tags for a given problem slug. |
+| `POST` | `/api/company-questions/import` | Admin endpoint to batch import company question frequency data. |
+
+### 🩺 Actuator Health & Monitoring
+| Method | Endpoint | Description |
+| :--- | :--- | :--- |
+| `GET` | `/actuator/health` | Lightweight service health probe (`{"status":"UP"}`) for keep-alive pings. |
 
 ---
 
@@ -285,96 +196,140 @@ LeetCode-Mentor-AI/
 │   ├── src/
 │   │   ├── main/
 │   │   │   ├── java/com/leetcodementor/
-│   │   │   │   ├── config/      # Security, CORS, Redis & Web Configuration
-│   │   │   │   ├── controller/  # REST API Controllers (Auth, AI, Revision, Progress, etc.)
+│   │   │   │   ├── config/      # Security, CORS, Redis, Actuator, Web Config
+│   │   │   │   ├── controller/  # REST Controllers (Auth, AI, Revision, Progress, Review, etc.)
 │   │   │   │   ├── dto/         # Request & Response Data Transfer Objects
-│   │   │   │   ├── entity/      # JPA Hibernate Database Entities
-│   │   │   │   ├── enums/       # Topic, Company, Difficulty, Language enums
-│   │   │   │   ├── exception/   # Custom exception models and global handlers
+│   │   │   │   ├── entity/      # JPA Hibernate Entities
+│   │   │   │   ├── enums/       # Topic, Company, Difficulty, Approach enums
+│   │   │   │   ├── exception/   # Custom exceptions and GlobalExceptionHandler
+│   │   │   │   ├── ratelimit/   # In-memory TokenBucket RateLimitFilter with eviction
 │   │   │   │   ├── repository/  # Spring Data JPA repositories
-│   │   │   │   ├── security/    # JWT filters, User Details, token providers
-│   │   │   │   └── service/     # Core Business logic, Groq LLM integration
+│   │   │   │   ├── scheduler/   # Revision & streak midnight schedulers
+│   │   │   │   ├── security/    # JWT filters, User Details, token validation
+│   │   │   │   └── service/     # Business logic, Groq LLM & Gemini fallback services
 │   │   │   └── resources/
 │   │   │       ├── application.yml
+│   │   │       ├── application-prod.yml
 │   │   │       └── logback-spring.xml
-│   │   └── Dockerfile
-│   └── pom.xml
+│   │   └── test/                # Unit, CORS, and Integration Tests
+│   ├── .dockerignore            # Docker build ignore patterns
+│   ├── Dockerfile               # Multi-stage optimized Docker build (Alpine JRE)
+│   └── pom.xml                  # Maven dependencies & build configuration
 ├── extension/                  # Chrome Extension (Manifest V3)
 │   ├── api/                    # Modularized API service wrappers
-│   ├── ui/                     # UI templates (floating panel, popup)
-│   ├── utils/                  # HTML Scrapers, token & storage utils
-│   ├── background.js           # Chrome extension service worker
-│   ├── content.js              # Injectable content script for LeetCode site UI orchestration
-│   ├── manifest.json           # Extension config
-│   ├── popup.html / popup.js
-│   └── styles.css              # Glassmorphic custom styling sheet
-├── docker-compose.yml          # Local orchestration for Redis and PostgreSQL
-├── .env.example                # Example environment configurations
+│   ├── ui/                     # Floating window template & modal controllers
+│   ├── utils/                  # Scrapers, Token/Storage utils, ApiBridge, Markdown
+│   ├── background.js           # Extension service worker (120s timeout, auto-retry)
+│   ├── content.js              # Injectable content script with warm-up ping
+│   ├── manifest.json           # Extension Manifest V3 configuration
+│   ├── popup.html / popup.js   # Extension popup toolbar UI
+│   └── styles.css              # Custom Glassmorphic design stylesheet
+├── scripts/
+│   └── set-backend-url.mjs     # CLI helper to update extension backend URL consistently
+├── docker-compose.yml          # Local orchestration for PostgreSQL, Redis, Backend
+├── render.yaml                 # Render Blueprint for zero-touch cloud deployment
+├── .env.example                # Documented environment template with local/prod examples
 └── README.md                   # Project documentation
 ```
 
 ---
 
-## 🛠️ Installation
+## 🛠️ Local Development Installation
 
-Follow these steps to run the application locally on your machine:
+Follow these steps to run the application locally:
 
 ### Prerequisites
-*   Java Development Kit (JDK) 21 installed.
-*   Node.js & npm (for Chrome extension testing, if any toolchains are needed).
-*   Docker & Docker Compose installed.
+* Java Development Kit (JDK) 21 installed.
+* Apache Maven (`mvn`) 3.9+ installed.
+* Docker & Docker Compose installed.
+* Node.js 18+ (for running extension helper scripts).
 
-### Step 1: Clone the Repository
+### Step 1: Clone Repository & Configure Environment
 ```bash
 git clone https://github.com/yourusername/LeetCode-Mentor-AI.git
 cd LeetCode-Mentor-AI
-```
-
-### Step 2: Spin Up Infrastructure
-Start the PostgreSQL and Redis containers using docker-compose:
-```bash
-docker-compose up -d
-```
-
-### Step 3: Configure Environment Variables
-Copy `.env.example` to a new `.env` file in the root directory:
-```bash
 cp .env.example .env
 ```
-Ensure you edit `.env` and supply your **Groq API Key**:
-```env
-GROQ_API_KEY=gsk_your_actual_groq_api_key_goes_here
+Generate a secure JWT secret:
+```bash
+openssl rand -base64 48
+```
+Paste this into `JWT_SECRET` in `.env`, and provide your `GROQ_API_KEY`.
+
+### Step 2: Start Infrastructure with Docker Compose
+```bash
+docker compose up -d postgres redis
 ```
 
-### Step 4: Run the Backend
-Navigate to the backend directory and run the Spring Boot application:
+### Step 3: Run the Backend
 ```bash
 cd backend
-./mvnw spring-boot:run
+mvn spring-boot:run
+```
+Alternatively, build and run everything in Docker:
+```bash
+docker compose up --build
 ```
 
-### Step 5: Install Chrome Extension
-1. Open your Google Chrome browser.
-2. Go to URL: `chrome://extensions/`
-3. Toggle the **Developer mode** switch in the top-right corner.
-4. Click on **Load unpacked** in the top-left corner.
-5. Select the `extension` directory from the root of this project.
-
-*Note: Update the extension configurations or verify the extension ID matches the CORS settings in your `.env`.*
+### Step 4: Install the Chrome Extension
+1. Open Google Chrome and go to `chrome://extensions/`.
+2. Enable **Developer mode** (toggle in the top-right corner).
+3. Click **Load unpacked** and select the `extension/` directory.
 
 ---
 
-## 🚀 Future Improvements
+## ☁️ Deploy on Render (Free Tier)
 
-*   [ ] **🗣️ Speech-to-Text Support**: Speak your doubts directly to the mentor.
-*   [ ] **📈 Advanced Performance Graphing**: Detailed dashboards for tracking concept-wise revision success rates over time.
-*   [ ] **👥 Peer Revision Rooms**: Review questions and share customized progressive hints with friends in cooperative DSA rooms.
-*   [ ] **🦊 Multi-Browser Compatibility**: Support Firefox and Safari browser engines.
+You can run LeetCode Mentor AI 100% free by leveraging Render (Docker Web Service), Neon (Serverless PostgreSQL), and Upstash (Serverless Redis).
+
+### Step 1: Provision Free Database & Cache
+1. **Neon PostgreSQL** ([neon.tech](https://neon.tech)):
+   * Create a free PostgreSQL database.
+   * Copy the connection host, database name, user, and password.
+   * SSL mode is `require`.
+2. **Upstash Redis** ([upstash.com](https://upstash.com)):
+   * Create a free Redis database (choose same region as Neon, e.g. AWS us-east-1).
+   * Note the endpoint host, password, port `6379`, and enable TLS (`REDIS_SSL_ENABLED=true`).
+
+### Step 2: Deploy to Render via Blueprint
+1. Push your code to GitHub.
+2. Go to **Render Dashboard** -> **Blueprints** -> **New Blueprint Instance**.
+3. Select your repository. Render reads [render.yaml](file:///home/ashu/Documents/Project's%20-%2002/LeetCode-Mentor-AI/scratch/render.yaml) automatically.
+4. Fill in the `sync: false` environment variables in the Render dashboard:
+   * `DB_HOST`, `DB_NAME`, `DB_USERNAME`, `DB_PASSWORD` (from Neon)
+   * `REDIS_HOST`, `REDIS_PASSWORD` (from Upstash)
+   * `JWT_SECRET` (generate with `openssl rand -base64 48`)
+   * `GROQ_API_KEY` (from console.groq.com)
+   * `GEMINI_API_KEY` (optional, from aistudio.google.com)
+   * `CORS_ALLOWED_ORIGINS` (`chrome-extension://*`)
+5. Click **Apply**. Render will build the Docker container and start your service at `https://your-service.onrender.com`.
+
+### Step 3: Point Chrome Extension to Render
+Run the automated script to configure both `background.js` and `manifest.json`:
+```bash
+node scripts/set-backend-url.mjs https://your-service.onrender.com
+```
+Reload the unpacked extension in `chrome://extensions/`.
+
+### Step 4: Set Up Keep-Alive Ping (Optional but Recommended)
+Render free services spin down after 15 minutes of inactivity. To keep your backend responsive during study hours:
+* Set up a free HTTP ping on [cron-job.org](https://cron-job.org) or [uptimerobot.com](https://uptimerobot.com).
+* Ping `GET https://your-service.onrender.com/actuator/health` every 10–14 minutes.
+* Actuator's health check is isolated (`management.health.db.enabled=false`, `management.health.redis.enabled=false`) so it returns `{"status":"UP"}` without waking Neon or consuming Upstash command quotas.
 
 ---
 
+## ⚠️ Free Tier Resource Limits & Architecture Optimizations
 
+Running on free-tier infrastructure requires deliberate resource tuning:
+* **Cold Starts**: Render free instances sleep after 15 minutes idle and take 60–120 seconds to boot on a new request. The extension includes an automatic 120-second timeout, one-time auto-retry on 502/503/504 errors, and displays a friendly *"Server is waking up, this can take up to 2 minutes…"* message in the UI instead of crashing.
+* **Stream Protection**: The extension's SSE streaming client applies the 120s timeout only to waiting for the *first byte* of AI output. Once streaming commences, the timeout is cleared so long responses are never truncated mid-flight.
+* **Neon Auto-Suspend**: Neon shuts down compute after ~5 minutes of idle time. HikariCP is tuned (`minimum-idle: 0`, `idle-timeout: 60000`, `max-lifetime: 240000`) so idle connections close cleanly and do not hold Neon awake or burn monthly compute hours.
+* **Upstash Command Limits**: Upstash free tier allows 10,000 commands/day. Caching is used judiciously (30-day TTL for AI prompts, 24-hour TTL for revision queues), and Actuator never pings Redis during keep-alive checks.
+* **512 MB Container Limit**: Memory is optimized using JVM flags (`-XX:MaxRAMPercentage=60`, `-XX:+UseSerialGC`, `-XX:TieredStopAtLevel=1`, `-XX:MaxMetaspaceSize=128m`, `-Xss512k`, `server.tomcat.threads.max=50`), capping JVM heap at ~307 MB and minimizing thread overhead.
+
+---
 
 ## 📄 License
 
-Distributed under the MIT License. See `LICENSE` for more information.
+Distributed under the MIT License.

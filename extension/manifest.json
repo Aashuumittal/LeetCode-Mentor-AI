@@ -3,22 +3,18 @@
   "name": "LeetCode Mentor AI",
   "version": "1.0.0",
   "description": "AI-powered DSA coach with Progressive Hints, Spaced Repetition Revision, and Code Reviews on LeetCode.",
-
   "permissions": [
     "storage",
     "activeTab",
     "scripting"
   ],
-
   "host_permissions": [
     "https://leetcode.com/*",
-    "http://16.192.43.42:9094/*"
+    "https://YOUR-SERVICE.onrender.com/*"
   ],
-
   "background": {
     "service_worker": "background.js"
   },
-
   "content_scripts": [
     {
       "matches": [
@@ -30,7 +26,6 @@
         "utils/scraper.js",
         "utils/apiBridge.js",
         "utils/markdownRenderer.js",
-
         "api/auth.js",
         "api/ai.js",
         "api/progress.js",
@@ -38,21 +33,17 @@
         "api/review.js",
         "api/company.js",
         "api/user.js",
-
         "ui/focusSessionController.js",
         "ui/codeReviewModal.js",
-
         "content.js"
       ],
       "run_at": "document_idle"
     }
   ],
-
   "action": {
     "default_popup": "popup.html",
     "default_title": "LeetCode Mentor AI"
   },
-
   "web_accessible_resources": [
     {
       "resources": [

@@ -1,4 +1,4 @@
-const BACKEND_URL = 'http://16.192.43.42:9094';
+const BACKEND_URL = 'https://YOUR-SERVICE.onrender.com';
 
 // ─────────────────────────────────────────────────────────────────────────
 // All network calls to the backend live here in the service worker.
@@ -11,6 +11,9 @@ const BACKEND_URL = 'http://16.192.43.42:9094';
 // chrome.runtime.sendMessage (one-shot request/response) or
 // chrome.runtime.connect (long-lived streaming).
 // ─────────────────────────────────────────────────────────────────────────
+
+const COLD_START_TIMEOUT_MS = 120000; // 120 seconds for Render free tier cold-start
+const SERVER_WAKING_MESSAGE = 'Server is waking up, this can take up to 2 minutes…';
 
 // Track in-flight one-shot requests by id so they can be aborted on request.
 const activeRequests = new Map();
@@ -31,15 +34,15 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       .then(sendResponse)
       .catch(err => {
         console.error('API request failed:', err);
-        sendResponse({ success: false, message: err.message || 'Network error occurred.' });
+        sendResponse({ success: false, message: err.message || SERVER_WAKING_MESSAGE });
       });
     return true;
   }
 
   if (request.action === 'abortRequest') {
-    const controller = activeRequests.get(request.requestId);
-    if (controller) {
-      controller.abort();
+    const handle = activeRequests.get(request.requestId);
+    if (handle) {
+      handle.abort();
       activeRequests.delete(request.requestId);
     }
     sendResponse({ aborted: true });
@@ -51,40 +54,85 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
 // (auth, progress, revision, review, company-questions, user).
 async function handleApiRequest(payload) {
   const { requestId, path, method, headers, body } = payload;
-  const controller = new AbortController();
-  if (requestId) activeRequests.set(requestId, controller);
 
-  try {
-    const response = await fetch(`${BACKEND_URL}${path}`, {
-      method: method || 'GET',
-      headers: headers || {},
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-      signal: controller.signal
-    });
+  const executeAttempt = async () => {
+    const controller = new AbortController();
+    let isClientAbort = false;
+    let isTimeout = false;
 
-    const status = response.status;
-    let json;
+    if (requestId) {
+      activeRequests.set(requestId, {
+        abort: () => {
+          isClientAbort = true;
+          controller.abort();
+        }
+      });
+    }
+
+    const timer = setTimeout(() => {
+      isTimeout = true;
+      controller.abort();
+    }, COLD_START_TIMEOUT_MS);
+
     try {
-      json = await response.json();
-    } catch (e) {
-      json = {};
-    }
+      const response = await fetch(`${BACKEND_URL}${path}`, {
+        method: method || 'GET',
+        headers: headers || {},
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+        signal: controller.signal
+      });
+      clearTimeout(timer);
 
-    if (!response.ok && json.success === undefined) {
-      // Server returned a non-2xx without our standard envelope shape
-      return { success: false, status, message: json.message || `Server responded with ${status}` };
-    }
+      const status = response.status;
+      if (status === 502 || status === 503 || status === 504) {
+        return { isServerError: true, status };
+      }
 
-    if (json.status === undefined) json.status = status;
-    return json;
-  } catch (error) {
-    if (error.name === 'AbortError') {
-      return { success: false, aborted: true, message: 'Request aborted.' };
+      let json;
+      try {
+        json = await response.json();
+      } catch (e) {
+        json = {};
+      }
+
+      if (!response.ok && json.success === undefined) {
+        return { success: false, status, message: json.message || `Server responded with ${status}` };
+      }
+
+      if (json.status === undefined) json.status = status;
+      return json;
+    } catch (error) {
+      clearTimeout(timer);
+      if (isClientAbort) {
+        return { success: false, aborted: true, message: 'Request aborted.' };
+      }
+      return { isNetworkError: true, isTimeout, error };
+    } finally {
+      clearTimeout(timer);
+      if (requestId) activeRequests.delete(requestId);
     }
-    throw error;
-  } finally {
-    if (requestId) activeRequests.delete(requestId);
+  };
+
+  // First attempt
+  let result = await executeAttempt();
+  if (result.aborted) return result;
+
+  // Retry once on network failure or 502/503/504
+  if (result.isNetworkError || result.isServerError) {
+    await new Promise(r => setTimeout(r, 1500));
+    result = await executeAttempt();
+    if (result.aborted) return result;
+
+    if (result.isNetworkError || result.isServerError) {
+      return {
+        success: false,
+        status: result.status || 503,
+        message: SERVER_WAKING_MESSAGE
+      };
+    }
   }
+
+  return result;
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -114,49 +162,111 @@ chrome.runtime.onConnect.addListener((port) => {
   });
 });
 
-async function handleStreamRequest(port, payload, controller) {
+async function handleStreamRequest(port, payload, clientController) {
   const { path, method, headers, body } = payload;
 
-  try {
-    const response = await fetch(`${BACKEND_URL}${path}`, {
-      method: method || 'POST',
-      headers: headers || {},
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-      signal: controller.signal
-    });
+  const attemptStream = async () => {
+    const internalController = new AbortController();
+    let isClientAbort = false;
+    let isFirstByteTimeout = false;
 
-    if (!response.ok || !response.body) {
-      let message = `Server responded with ${response.status}`;
-      try {
-        const errJson = await response.json();
-        if (errJson && errJson.message) message = errJson.message;
-      } catch (e) { /* non-JSON error body, keep default message */ }
-      safePostMessage(port, { type: 'error', message });
+    const onClientAbort = () => {
+      isClientAbort = true;
+      internalController.abort();
+    };
+    clientController.signal.addEventListener('abort', onClientAbort, { once: true });
+
+    // Timeout applied only while waiting for the first byte
+    let firstByteTimer = setTimeout(() => {
+      isFirstByteTimeout = true;
+      internalController.abort();
+    }, COLD_START_TIMEOUT_MS);
+
+    try {
+      const response = await fetch(`${BACKEND_URL}${path}`, {
+        method: method || 'POST',
+        headers: headers || {},
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+        signal: internalController.signal
+      });
+
+      if (response.status === 502 || response.status === 503 || response.status === 504) {
+        clearTimeout(firstByteTimer);
+        clientController.signal.removeEventListener('abort', onClientAbort);
+        return { isServerError: true, status: response.status };
+      }
+
+      if (!response.ok || !response.body) {
+        clearTimeout(firstByteTimer);
+        clientController.signal.removeEventListener('abort', onClientAbort);
+        let message = `Server responded with ${response.status}`;
+        try {
+          const errJson = await response.json();
+          if (errJson && errJson.message) message = errJson.message;
+        } catch (e) { /* non-JSON error body */ }
+        return { isOtherError: true, message };
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let receivedFirstChunk = false;
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (!receivedFirstChunk) {
+          receivedFirstChunk = true;
+          // Successfully received the first byte/chunk: clear timeout so healthy streams run unimpeded
+          clearTimeout(firstByteTimer);
+        }
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+
+        // SSE frames are separated by a blank line.
+        let frameEnd;
+        while ((frameEnd = buffer.indexOf('\n\n')) !== -1) {
+          const rawFrame = buffer.slice(0, frameEnd);
+          buffer = buffer.slice(frameEnd + 2);
+          handleSseFrame(port, rawFrame);
+        }
+      }
+
+      clientController.signal.removeEventListener('abort', onClientAbort);
+      return { success: true };
+    } catch (error) {
+      clearTimeout(firstByteTimer);
+      clientController.signal.removeEventListener('abort', onClientAbort);
+      if (isClientAbort) {
+        return { isClientAbort: true };
+      }
+      return { isNetworkError: true, isTimeout: isFirstByteTimeout, error };
+    }
+  };
+
+  // Attempt 1
+  let res = await attemptStream();
+  if (res.isClientAbort || res.success) return;
+  if (res.isOtherError) {
+    safePostMessage(port, { type: 'error', message: res.message });
+    return;
+  }
+
+  // Retry once on network failure or 502/503/504
+  if (res.isNetworkError || res.isServerError) {
+    if (clientController.signal.aborted) return;
+    await new Promise(r => setTimeout(r, 1500));
+    if (clientController.signal.aborted) return;
+
+    res = await attemptStream();
+    if (res.isClientAbort || res.success) return;
+    if (res.isOtherError) {
+      safePostMessage(port, { type: 'error', message: res.message });
       return;
     }
-
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-
-      // SSE frames are separated by a blank line.
-      let frameEnd;
-      while ((frameEnd = buffer.indexOf('\n\n')) !== -1) {
-        const rawFrame = buffer.slice(0, frameEnd);
-        buffer = buffer.slice(frameEnd + 2);
-        handleSseFrame(port, rawFrame);
-      }
+    if (res.isNetworkError || res.isServerError) {
+      safePostMessage(port, { type: 'error', message: SERVER_WAKING_MESSAGE });
+      return;
     }
-  } catch (error) {
-    if (error.name === 'AbortError') {
-      return; // Intentional client-side abort (user action or superseding request); nothing to report.
-    }
-    safePostMessage(port, { type: 'error', message: error.message || 'Network error occurred.' });
   }
 }
 
@@ -207,32 +317,55 @@ async function handleRefreshToken() {
     throw new Error('No refresh token available');
   }
 
-  try {
-    const response = await fetch(`${BACKEND_URL}/api/auth/refresh`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({ refreshToken })
-    });
-
-    const json = await response.json();
-    if (json.success && json.data) {
-      await chrome.storage.local.set({
-        accessToken: json.data.accessToken,
-        refreshToken: json.data.refreshToken,
-        user: json.data.user
+  const executeRefresh = async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), COLD_START_TIMEOUT_MS);
+    try {
+      const response = await fetch(`${BACKEND_URL}/api/auth/refresh`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ refreshToken }),
+        signal: controller.signal
       });
-      return json.data.accessToken;
-    } else {
-      // Invalidate tokens
-      await chrome.storage.local.remove(['accessToken', 'refreshToken', 'user']);
-      throw new Error(json.message || 'Token refresh rejected by server');
+      clearTimeout(timer);
+      return response;
+    } catch (e) {
+      clearTimeout(timer);
+      throw e;
     }
-  } catch (error) {
-    console.error('Network error during refresh token exchange:', error);
+  };
+
+  let response;
+  try {
+    response = await executeRefresh();
+  } catch (e) {
+    // Retry once before declaring network failure
+    await new Promise(r => setTimeout(r, 1500));
+    try {
+      response = await executeRefresh();
+    } catch (retryError) {
+      console.warn('Backend unavailable during refresh token exchange:', retryError);
+      throw new Error(SERVER_WAKING_MESSAGE);
+    }
+  }
+
+  if (response.status === 502 || response.status === 503 || response.status === 504) {
+    throw new Error(SERVER_WAKING_MESSAGE);
+  }
+
+  const json = await response.json();
+  if (json.success && json.data) {
+    await chrome.storage.local.set({
+      accessToken: json.data.accessToken,
+      refreshToken: json.data.refreshToken,
+      user: json.data.user
+    });
+    return json.data.accessToken;
+  } else {
+    // Server explicitly rejected the token (invalid or expired refresh token)
     await chrome.storage.local.remove(['accessToken', 'refreshToken', 'user']);
-    throw error;
+    throw new Error(json.message || 'Token refresh rejected by server');
   }
 }
-

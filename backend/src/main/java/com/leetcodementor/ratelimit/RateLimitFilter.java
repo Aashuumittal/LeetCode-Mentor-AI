@@ -8,6 +8,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
@@ -24,6 +25,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
     // Capacity of 60 requests, refilling 1 token per second (60 per minute)
     private static final long BUCKET_CAPACITY = 60;
     private static final double REFILL_RATE_PER_SECOND = 1.0;
+    private static final long IDLE_EXPIRATION_MS = 10 * 60 * 1000L; // 10 minutes
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
@@ -45,27 +47,44 @@ public class RateLimitFilter extends OncePerRequestFilter {
     }
 
     private String getClientIp(HttpServletRequest request) {
-        String xfHeader = request.getHeader("X-Forwarded-For");
-        if (xfHeader == null) {
-            return request.getRemoteAddr();
-        }
-        return xfHeader.split(",")[0];
+        // With server.forward-headers-strategy: native, the proxy's forwarded address
+        // is safely handled by Tomcat's RemoteIpValve and populated into getRemoteAddr().
+        return request.getRemoteAddr();
     }
 
-    private static class TokenBucket {
+    /**
+     * Periodic cleanup of idle rate limit buckets to prevent memory accumulation
+     * on constrained instances (e.g. 512 MB on Render). Runs every 5 minutes.
+     */
+    @Scheduled(fixedRate = 300000)
+    public void evictIdleBuckets() {
+        long now = System.currentTimeMillis();
+        limiters.entrySet().removeIf(entry -> (now - entry.getValue().getLastAccessTime()) > IDLE_EXPIRATION_MS);
+    }
+
+    // Visible for testing / introspection
+    public int getLimiterCount() {
+        return limiters.size();
+    }
+
+    static class TokenBucket {
         private final long capacity;
         private final double refillRate;
         private double tokens;
         private long lastRefillTime;
+        private volatile long lastAccessTime;
 
         public TokenBucket(long capacity, double refillRate) {
             this.capacity = capacity;
             this.refillRate = refillRate;
             this.tokens = capacity;
-            this.lastRefillTime = System.currentTimeMillis();
+            long now = System.currentTimeMillis();
+            this.lastRefillTime = now;
+            this.lastAccessTime = now;
         }
 
         public synchronized boolean tryConsume() {
+            this.lastAccessTime = System.currentTimeMillis();
             refill();
             if (tokens >= 1.0) {
                 tokens -= 1.0;
@@ -79,6 +98,15 @@ public class RateLimitFilter extends OncePerRequestFilter {
             double elapsedSeconds = (now - lastRefillTime) / 1000.0;
             lastRefillTime = now;
             tokens = Math.min(capacity, tokens + (elapsedSeconds * refillRate));
+        }
+
+        public long getLastAccessTime() {
+            return lastAccessTime;
+        }
+
+        // Visible for testing
+        void setLastAccessTime(long time) {
+            this.lastAccessTime = time;
         }
     }
 }

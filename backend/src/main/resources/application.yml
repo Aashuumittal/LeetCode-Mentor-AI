@@ -1,15 +1,26 @@
 server:
-  port: ${SERVER_PORT:9094}
+  port: ${PORT:${SERVER_PORT:9094}}
+  shutdown: graceful
+  forward-headers-strategy: native
+  tomcat:
+    threads:
+      max: 50
 
 spring:
   application:
     name: leetcode-mentor
 
   datasource:
-    url: jdbc:postgresql://${DB_HOST}:${DB_PORT}/${DB_NAME}
+    url: jdbc:postgresql://${DB_HOST}:${DB_PORT}/${DB_NAME}?sslmode=${DB_SSLMODE:prefer}
     username: ${DB_USERNAME}
     password: ${DB_PASSWORD}
     driver-class-name: org.postgresql.Driver
+    hikari:
+      maximum-pool-size: 5
+      minimum-idle: 0
+      idle-timeout: 60000
+      max-lifetime: 240000
+      connection-timeout: 20000
 
   jpa:
     hibernate:
@@ -24,16 +35,35 @@ spring:
     redis:
       host: ${REDIS_HOST}
       port: ${REDIS_PORT}
-      username: ${REDIS_USERNAME}
-      password: ${REDIS_PASSWORD}
+      username: ${REDIS_USERNAME:}
+      password: ${REDIS_PASSWORD:}
+      timeout: 5s
+      connect-timeout: 5s
       ssl:
-        enabled: ${REDIS_SSL_ENABLED:true}
+        enabled: ${REDIS_SSL_ENABLED:false}
 
   codec:
     max-in-memory-size: 10MB
 
+# Actuator Health Endpoint Configuration
+# Note: db and redis health indicators are explicitly disabled so keep-alive pings
+# to /actuator/health never touch Neon (preventing DB wake-ups) or Redis (preserving Upstash command limits).
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+  health:
+    db:
+      enabled: false
+    redis:
+      enabled: false
+
 jwt:
-  secret: ${JWT_SECRET:dGhpcy1pcy1hLXZlcnktc2VjdXJlLWFuZC1sb25nLWp3dC1zZWNyZXQta2V5LXRoYXQtaXMtdXNlZC1mb3ItbGVldGNvZGUtbWVudG9yLWFp}
+  secret: ${JWT_SECRET}
   access-expiry: ${JWT_ACCESS_EXPIRY:900000}
   refresh-expiry: ${JWT_REFRESH_EXPIRY:2592000000}
 
@@ -44,12 +74,12 @@ groq:
 
 openrouter:
   api:
-    key: ${OPENROUTER_API_KEY}
+    key: ${OPENROUTER_API_KEY:}
     url: ${OPENROUTER_API_URL:https://openrouter.ai/api/v1/chat/completions}
 
 gemini:
   api:
-    key: ${GEMINI_API_KEY}
+    key: ${GEMINI_API_KEY:}
     url: ${GEMINI_API_URL:https://generativelanguage.googleapis.com}
     model: ${GEMINI_MODEL:gemini-2.5-flash}
 
@@ -59,4 +89,4 @@ ai:
   model3: deepseek/deepseek-r1
 
 cors:
-  allowed-origins: ${CORS_ALLOWED_ORIGINS:*}
+  allowed-origins: ${CORS_ALLOWED_ORIGINS:chrome-extension://*}

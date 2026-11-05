@@ -23,7 +23,7 @@ public class GeminiProvider implements AiProvider {
     private final WebClient geminiWebClient;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
-    @Value("${gemini.api.key}")
+    @Value("${gemini.api.key:}")
     private String apiKey;
 
     @Value("${gemini.api.model:gemini-2.5-flash}")
@@ -113,6 +113,11 @@ public class GeminiProvider implements AiProvider {
     }
 
     public String blockChatCompletion(String systemPrompt, String userPrompt) {
+        if (apiKey == null || apiKey.isBlank()) {
+            log.warn("Gemini API key is not configured. Fallback cannot proceed.");
+            throw new IllegalStateException("Gemini API key is not configured");
+        }
+
         Map<String, Object> requestBody = Map.of(
                 "contents", List.of(
                         Map.of("parts", List.of(Map.of("text", userPrompt)))

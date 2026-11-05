@@ -1,16 +1,23 @@
-# IntelliJ
+# IntelliJ / IDEs
 .idea/
 *.iml
+.vscode/
+.claude/
+.mcp.json
 
-# Java
+# Java / Maven
 backend/target/
 *.class
 
-# Environment
+# Environment & Secrets
 .env
+*.env
 
 # Logs
 *.log
+
+# Extension archives
+extension.zip
 
 # OS
 .DS_Store

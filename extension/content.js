@@ -37,6 +37,8 @@
     const slug = ScraperUtil.getProblemSlug();
     if (slug) {
       currentSlug = slug;
+      // Fire-and-forget warm-up GET /actuator/health when problem page loads
+      ApiBridge.request('/actuator/health', { method: 'GET' }).catch(() => {});
       if (rootElement) {
         updateProblemContext();
       } else {
@@ -236,6 +238,20 @@
     document.addEventListener('mouseup', () => {
       isDragging = false;
     });
+
+    // Focus-mode card has no top-bar (hidden), so its brand row doubles as the drag handle
+    const focusModeBrand = shadow.querySelector('.focus-mode-brand');
+    if (focusModeBrand) {
+      focusModeBrand.addEventListener('mousedown', (e) => {
+        if (e.target.closest('#focus-mode-hide-btn')) return;
+        isDragging = true;
+        startX = e.clientX;
+        startY = e.clientY;
+        initialLeft = container.offsetLeft;
+        initialTop = container.offsetTop;
+        e.preventDefault();
+      });
+    }
 
     // Resize
     let isResizing = false;

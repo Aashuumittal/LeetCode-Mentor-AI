@@ -25,7 +25,8 @@ public class GroqService {
 
     private final WebClient groqWebClient;
     private final ObjectMapper objectMapper = new ObjectMapper();
-    private static final String MODEL_NAME = "llama-3.3-70b-versatile";
+    @org.springframework.beans.factory.annotation.Value("${ai.model1:openai/gpt-oss-120b}")
+    private String modelName;
 
     /**
      * Blocking mentor-content generation (Explain/Hints/Solution/Revision). Prompts always
@@ -143,7 +144,7 @@ public class GroqService {
 
     private Flux<ServerSentEvent<String>> streamChatCompletion(String systemPrompt, String userPrompt) {
         Map<String, Object> requestBody = Map.of(
-                "model", MODEL_NAME,
+                "model", modelName,
                 "messages", List.of(
                         Map.of("role", "system", "content", systemPrompt),
                         Map.of("role", "user", "content", userPrompt)
@@ -177,7 +178,7 @@ public class GroqService {
 
     private String blockChatCompletion(String systemPrompt, String userPrompt) {
         Map<String, Object> requestBody = Map.of(
-                "model", MODEL_NAME,
+                "model", modelName,
                 "messages", List.of(
                         Map.of("role", "system", "content", systemPrompt),
                         Map.of("role", "user", "content", userPrompt)

@@ -84,7 +84,7 @@ gemini:
     model: ${GEMINI_MODEL:gemini-2.5-flash}
 
 ai:
-  model1: llama-3.3-70b-versatile
+  model1: ${GROQ_MODEL:openai/gpt-oss-120b}
   model2: deepseek-r1-distill-llama-70b
   model3: deepseek/deepseek-r1
 

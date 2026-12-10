@@ -23,7 +23,7 @@ public class GroqModel1Provider implements AiProvider {
     private final WebClient groqWebClient;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
-    @Value("${ai.model1:llama-3.3-70b-versatile}")
+    @Value("${ai.model1:openai/gpt-oss-120b}")
     private String modelName;
 
     @Override

@@ -1,4 +1,4 @@
-const BACKEND_URL = 'https://YOUR-SERVICE.onrender.com';
+const BACKEND_URL = 'https://leetcode-mentor-ai-backend.onrender.com';
 
 // ─────────────────────────────────────────────────────────────────────────
 // All network calls to the backend live here in the service worker.

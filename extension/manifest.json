@@ -10,7 +10,7 @@
   ],
   "host_permissions": [
     "https://leetcode.com/*",
-    "https://YOUR-SERVICE.onrender.com/*"
+    "https://leetcode-mentor-ai-backend.onrender.com/*"
   ],
   "background": {
     "service_worker": "background.js"
